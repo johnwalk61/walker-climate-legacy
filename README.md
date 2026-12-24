@@ -2,7 +2,7 @@
 
 Developed by John Walker.
 
-Walker Climate is the flat, Overcast-inspired edition of Walker Weather: content sits directly on the animated condition gradient (flat layout on by default — toggle it in Settings next to Dark theme), with the same multi-source data (Pirate Weather / Open-Meteo / OpenWeatherMap), day summary, alerts, rain notifications, widgets (home + lock screen) and spoken announcements. It installs alongside Walker Weather as its own app (`com.walker.walkerclimate`) with independent settings and data.
+Walker Climate is the **mainline** Walker weather app: the flat, Overcast-inspired edition of Walker Weather with content sitting directly on the animated condition gradient (flat layout on by default — toggle it in Settings next to Dark theme), and the same multi-source data (Pirate Weather / Open-Meteo / OpenWeatherMap), day summary, alerts, rain notifications, widgets (home + lock screen) and spoken announcements. New features land here first; Walker Weather remains available as the classic card-layout edition. It installs alongside Walker Weather as its own app (`com.walker.walkerclimate`) with independent settings and data.
 
 Android app (Kotlin/Jetpack Compose, Android 12+) showing current-location weather directly from the **Pirate Weather API** — no Home Assistant required. Inspired by [Overcast](https://github.com/sameerasw/Overcast), including its animated weather effects (rain streaks, drifting snow, sun glow, stars) behind the current-conditions card.
 

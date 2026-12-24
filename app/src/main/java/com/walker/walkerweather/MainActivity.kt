@@ -633,7 +633,7 @@ fun App(
                                 Modifier.fillMaxWidth().padding(vertical = (8f - 6f * collapseProgress).dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                val scrubHour = if (chartSelectedIndex > 0) data.hourly.getOrNull(chartSelectedIndex) else null
+                                val scrubHour = if (chartSelectedIndex >= 0) data.hourly.getOrNull(chartSelectedIndex) else null
                                 if (scrubHour != null) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -799,8 +799,9 @@ fun App(
 
                     state.marine?.let { MarineCard(it, repository.units()) }
 
-                    TemperatureChartCard(
+                    UnifiedHourlyGraphCard(
                         data.hourly,
+                        data.minutely,
                         repository.units(),
                         repository.effectiveProvider(),
                         windUnitOverride,
@@ -808,19 +809,7 @@ fun App(
                         chartSelectedIndex
                     ) { chartSelectedIndex = it }
 
-                    MinutelyRainCard(data.minutely, repository.units())
-
                     TempHistoryCard(appContext)
-
-                    HourlyTableCard(
-                        data.hourly,
-                        repository.units(),
-                        repository.effectiveProvider(),
-                        windUnitOverride,
-                        pressureUnitOverride,
-                        precipUnitOverride,
-                        iconStyle
-                    )
 
                     SunArcCard(data.daily.firstOrNull(), data.latitude, data.longitude, data.hourly)
 
@@ -1805,54 +1794,171 @@ private fun SunArcCard(day: DayEntry?, latitude: Double, longitude: Double, hour
     }
 }
 
+/** Phase-2 unified hourly graph (Overcast-style): metric curve in the top
+ *  section, precipitation-probability bars hanging below the axis, drag to
+ *  scrub (drives the hero preview), and the next-hour minutely rain strip
+ *  inside the same card. Replaces the old chart + minutely + table cards. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun MinutelyRainCard(minutely: List<MinuteEntry>, units: String) {
-    val points = minutely.take(61)
-    if (points.size < 10) return
-    val threshold = if (units == "us") 0.005 else 0.05
-    fun isRain(entry: MinuteEntry): Boolean {
+private fun UnifiedHourlyGraphCard(
+    hourly: List<HourEntry>,
+    minutely: List<MinuteEntry>,
+    units: String,
+    provider: String,
+    windOverride: String,
+    pressureOverride: String,
+    selectedIndex: Int,
+    onSelectedIndexChange: (Int) -> Unit
+) {
+    val dayHours = hourly.take(24)
+    if (dayHours.size < 3) return
+    var metric by remember { mutableStateOf("temp") }
+    fun metricValue(entry: HourEntry): Double? = when (metric) {
+        "feels" -> entry.apparentTemperature ?: entry.temperature
+        "wind" -> entry.windSpeed?.let { convertWind(it, units, windOverride, provider).first }
+        "pressure" -> entry.pressure?.let { convertPressure(it, units, pressureOverride, provider).first }
+        else -> entry.temperature
+    }
+    val values = dayHours.map { metricValue(it) }
+    val present = values.filterNotNull()
+    if (present.size < 2) return
+    val minV = present.min()
+    val maxV = present.max()
+    val range = maxOf(maxV - minV, 1.0)
+    val lineColor = MaterialTheme.colorScheme.primary
+
+    val minutePoints = minutely.take(61)
+    val minuteThreshold = if (units == "us") 0.005 else 0.05
+    fun isRainMinute(entry: MinuteEntry): Boolean {
         val intensity = entry.precipIntensity ?: 0.0
         val prob = entry.precipProbability?.let { if (it <= 1.0) it else it / 100.0 } ?: 0.0
-        return intensity >= threshold || (intensity > 0.0 && prob >= 0.5)
+        return intensity >= minuteThreshold || (intensity > 0.0 && prob >= 0.5)
     }
-    val firstRain = points.indexOfFirst { isRain(it) }
-    val lastRain = points.indices.lastOrNull { isRain(points[it]) }
-    val summary = when {
+    val firstRain = if (minutePoints.size >= 10) minutePoints.indexOfFirst { isRainMinute(it) } else -1
+    val lastRain = if (minutePoints.size >= 10) minutePoints.indices.lastOrNull { isRainMinute(minutePoints[it]) } else null
+    val minuteSummary = when {
+        minutePoints.size < 10 -> ""
         firstRain < 0 -> "No rain expected in the next hour."
         firstRain == 0 -> "Rain now" + (lastRain?.let { idx ->
-            if (idx < points.lastIndex) ", easing around ${epochTime(points[idx].epoch, "h:mm a")}" else ""
+            if (idx < minutePoints.lastIndex) ", easing around ${epochTime(minutePoints[idx].epoch, "h:mm a")}" else ""
         } ?: "")
-        else -> "Rain starting in ~$firstRain min (around ${epochTime(points[firstRain].epoch, "h:mm a")})" + (lastRain?.let { idx ->
-            if (idx < points.lastIndex) ", easing by ${epochTime(points[idx].epoch, "h:mm a")}" else ""
+        else -> "Rain starting in ~$firstRain min (around ${epochTime(minutePoints[firstRain].epoch, "h:mm a")})" + (lastRain?.let { idx ->
+            if (idx < minutePoints.lastIndex) ", easing by ${epochTime(minutePoints[idx].epoch, "h:mm a")}" else ""
         } ?: "")
     }
-    val maxIntensity = points.maxOfOrNull { it.precipIntensity ?: 0.0 } ?: 0.0
-    val primary = MaterialTheme.colorScheme.primary
+    val maxIntensity = minutePoints.maxOfOrNull { it.precipIntensity ?: 0.0 } ?: 0.0
+
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Next hour rain", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(summary, style = MaterialTheme.typography.bodyMedium)
-            Canvas(Modifier.fillMaxWidth().height(64.dp)) {
-                if (points.isNotEmpty()) {
-                    val barWidth = size.width / points.size
-                    points.forEachIndexed { idx, entry ->
+            val metricLabel = when (metric) {
+                "feels" -> "Feels like"
+                "wind" -> "Wind"
+                "pressure" -> "Pressure"
+                else -> "Temperature"
+            }
+            Text("$metricLabel — next 24 hours", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("temp" to "Temp", "feels" to "Feels like", "wind" to "Wind", "pressure" to "Pressure").forEach { (value, label) ->
+                    FilterChip(selected = metric == value, onClick = { metric = value; onSelectedIndexChange(-1) }, label = { Text(label) })
+                }
+            }
+            Canvas(
+                Modifier.fillMaxWidth().height(170.dp).pointerInput(dayHours.size) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            onSelectedIndexChange((offset.x / size.width * (dayHours.size - 1)).roundToInt().coerceIn(0, dayHours.size - 1))
+                        },
+                        onDrag = { change, _ ->
+                            onSelectedIndexChange((change.position.x / size.width * (dayHours.size - 1)).roundToInt().coerceIn(0, dayHours.size - 1))
+                            change.consume()
+                        }
+                    )
+                }
+            ) {
+                val axisY = size.height * 0.62f
+                val barSlot = size.width / dayHours.size
+                dayHours.forEachIndexed { index, entry ->
+                    val p = (entry.precipProbability?.let { if (it <= 1.0) it else it / 100.0 } ?: 0.0).coerceIn(0.0, 1.0)
+                    if (p > 0) {
+                        val barHeight = (p * size.height * 0.30f).toFloat()
+                        drawRect(
+                            Color(0xFF7FB2E5).copy(alpha = 0.45f),
+                            topLeft = Offset(index * barSlot, axisY),
+                            size = androidx.compose.ui.geometry.Size(barSlot * 0.7f, barHeight)
+                        )
+                    }
+                }
+                drawLine(lineColor.copy(alpha = 0.35f), Offset(0f, axisY), Offset(size.width, axisY), strokeWidth = 1f)
+                val scaled = dayHours.mapIndexed { index, _ ->
+                    val v = values[index]
+                    if (v == null) null else Offset(
+                        index * size.width / (dayHours.size - 1),
+                        (1.0 - (v - minV) / range).toFloat() * size.height * 0.52f + size.height * 0.06f
+                    )
+                }
+                for (i in 1 until scaled.size) {
+                    val a = scaled[i - 1]
+                    val b = scaled[i]
+                    if (a != null && b != null) drawLine(lineColor, a, b, strokeWidth = 3f)
+                }
+                scaled.filterIndexed { index, _ -> index % 3 == 0 }.forEach { point ->
+                    if (point != null) drawCircle(lineColor, radius = 4f, center = point)
+                }
+                if (selectedIndex in scaled.indices) {
+                    val p = scaled[selectedIndex]
+                    if (p != null) {
+                        drawLine(lineColor.copy(alpha = 0.5f), Offset(p.x, 0f), Offset(p.x, size.height), strokeWidth = 2f)
+                        drawCircle(lineColor, radius = 6f, center = p)
+                        drawCircle(Color.White, radius = 3f, center = p)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                listOf(0, 6, 12, 18, dayHours.lastIndex).distinct().filter { it in dayHours.indices }.forEach { idx ->
+                    Text(epochTime(dayHours[idx].epoch, "h a"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                if (selectedIndex in dayHours.indices) {
+                    val entry = dayHours[selectedIndex]
+                    val value = values[selectedIndex]
+                    val precip = entry.precipProbability?.let { if (it <= 1.0) (it * 100).roundToInt() else it.roundToInt() }
+                    val valueText = when (metric) {
+                        "wind" -> value?.let { "${it.roundToInt()} ${windLabelFor(units, windOverride, provider)}" } ?: "—"
+                        "pressure" -> value?.let { "${it.roundToInt()} ${pressureLabelFor(pressureOverride)}" } ?: "—"
+                        else -> value?.let { "${it.roundToInt()}°" } ?: "—"
+                    }
+                    "${epochTime(entry.epoch, "EEE h a")} · $valueText · ${conditionDisplay(entry.icon).second}" + (precip?.let { " · 💧$it%" } ?: "")
+                } else {
+                    "Drag to scrub · bars: precipitation chance · ${rainSoonText(hourly)}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (minutePoints.size >= 10) {
+                HorizontalDivider()
+                Text("Next hour rain", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(minuteSummary, style = MaterialTheme.typography.bodyMedium)
+                Canvas(Modifier.fillMaxWidth().height(36.dp)) {
+                    val barWidth = size.width / minutePoints.size
+                    minutePoints.forEachIndexed { idx, entry ->
                         val v = entry.precipIntensity ?: 0.0
                         val h = if (maxIntensity > 0) (v / maxIntensity * size.height).toFloat().coerceAtLeast(if (v > 0) 3f else 0f) else 0f
                         if (h > 0f) {
                             drawRect(
-                                color = primary,
+                                color = lineColor,
                                 topLeft = Offset(idx * barWidth, size.height - h),
                                 size = Size(barWidth * 0.7f, h)
                             )
                         }
                     }
+                    drawLine(lineColor, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2f)
                 }
-                drawLine(primary, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2f)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Now", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("+30 min", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("+1 hour", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Now", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("+30 min", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("+1 hour", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -1887,154 +1993,6 @@ private fun TempHistoryCard(context: Context) {
                 Text("Low ${minTemp.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("High ${maxTemp.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-    }
-}
-
-/** Breezy-style synchronized hourly table: one scrolling row of columns,
- *  each hour showing temp/feels/precip/wind/gust/humidity/UV/dewpoint. */
-@Composable
-private fun HourlyTableCard(
-    hourly: List<HourEntry>,
-    units: String,
-    provider: String,
-    windOverride: String,
-    pressureOverride: String,
-    precipOverride: String,
-    iconStyle: String
-) {
-    if (hourly.size < 3) return
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Hourly table · next 24h", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(hourly.take(24)) { hour ->
-                    Card(Modifier.width(88.dp)) {
-                        Column(
-                            Modifier.padding(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(epochTime(hour.epoch, "h a"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                            WeatherGlyph(icon = hour.icon, style = iconStyle, size = 22.dp)
-                            Text("${hour.temperature?.roundToInt() ?: "—"}°", style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                            Text("Feels ${hour.apparentTemperature?.roundToInt() ?: "—"}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            val pct = hour.precipProbability?.let { if (it <= 1.0) (it * 100).roundToInt() else it.roundToInt() }
-                            Text("💧${pct ?: "—"}%", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            Text("💨${windText(hour.windSpeed?.toString(), units, windOverride, provider)}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            Text("Gust ${windText(hour.windGust?.toString(), units, windOverride, provider)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            Text("Humidity ${percentText(hour.humidity?.toString())}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            Text("UV ${hour.uvIndex?.roundToInt() ?: "—"}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            Text("Dew ${hour.dewPoint?.roundToInt() ?: "—"}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun TemperatureChartCard(
-    hourly: List<HourEntry>,
-    units: String,
-    provider: String,
-    windOverride: String,
-    pressureOverride: String,
-    selectedIndex: Int,
-    onSelectedIndexChange: (Int) -> Unit
-) {
-    var metric by remember { mutableStateOf("temp") }
-    fun metricValue(entry: HourEntry): Double? = when (metric) {
-        "feels" -> entry.apparentTemperature ?: entry.temperature
-        "wind" -> entry.windSpeed?.let { convertWind(it, units, windOverride, provider).first }
-        "pressure" -> entry.pressure?.let { convertPressure(it, units, pressureOverride, provider).first }
-        else -> entry.temperature
-    }
-    val points = hourly.take(24).mapNotNull { entry -> metricValue(entry)?.let { entry.epoch to it } }
-    if (points.size < 2) return
-    val lineColor = MaterialTheme.colorScheme.primary
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val metricLabel = when (metric) {
-                "feels" -> "Feels like"
-                "wind" -> "Wind"
-                "pressure" -> "Pressure"
-                else -> "Temperature"
-            }
-            Text("$metricLabel — next 24 hours", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("temp" to "Temp", "feels" to "Feels like", "wind" to "Wind", "pressure" to "Pressure").forEach { (value, label) ->
-                    FilterChip(selected = metric == value, onClick = { metric = value; onSelectedIndexChange(-1) }, label = { Text(label) })
-                }
-            }
-            Canvas(
-                Modifier.fillMaxWidth().height(110.dp).pointerInput(points.size) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            onSelectedIndexChange((offset.x / size.width * (points.size - 1)).roundToInt().coerceIn(0, points.size - 1))
-                        },
-                        onDrag = { change, _ ->
-                            onSelectedIndexChange((change.position.x / size.width * (points.size - 1)).roundToInt().coerceIn(0, points.size - 1))
-                            change.consume()
-                        }
-                    )
-                }
-            ) {
-                val minT = points.minOf { it.second }
-                val maxT = points.maxOf { it.second }
-                val range = maxOf(maxT - minT, 1.0)
-                val barSlot = size.width / 24f
-                hourly.take(24).forEachIndexed { index, entry ->
-                    val p = (entry.precipProbability?.let { if (it <= 1.0) it else it / 100.0 } ?: 0.0).coerceIn(0.0, 1.0)
-                    if (p > 0) {
-                        val barHeight = (p * size.height * 0.35f).toFloat()
-                        drawRect(
-                            Color(0xFF7FB2E5).copy(alpha = 0.45f),
-                            topLeft = Offset(index * barSlot, size.height - barHeight),
-                            size = androidx.compose.ui.geometry.Size(barSlot * 0.7f, barHeight)
-                        )
-                    }
-                }
-                val scaled = points.mapIndexed { index, (_, temp) ->
-                    Offset(
-                        if (points.size == 1) 0f else index * size.width / (points.size - 1),
-                        (1.0 - (temp - minT) / range).toFloat() * size.height * 0.62f + size.height * 0.08f
-                    )
-                }
-                val path = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(scaled.first().x, scaled.first().y)
-                    scaled.drop(1).forEach { lineTo(it.x, it.y) }
-                }
-                drawPath(path, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
-                scaled.filterIndexed { index, _ -> index % 3 == 0 }.forEach { point ->
-                    drawCircle(lineColor, radius = 4f, center = point)
-                }
-                if (selectedIndex in scaled.indices) {
-                    val p = scaled[selectedIndex]
-                    drawLine(lineColor.copy(alpha = 0.5f), Offset(p.x, 0f), Offset(p.x, size.height), strokeWidth = 2f)
-                    drawCircle(lineColor, radius = 6f, center = p)
-                    drawCircle(Color.White, radius = 3f, center = p)
-                }
-            }
-            Text(
-                if (selectedIndex in points.indices) {
-                    val (epoch, value) = points[selectedIndex]
-                    val precip = hourly.firstOrNull { it.epoch == epoch }?.precipProbability
-                        ?.let { if (it <= 1.0) (it * 100).roundToInt() else it.roundToInt() }
-                    val valueText = when (metric) {
-                        "wind" -> "${value.roundToInt()} ${windLabelFor(units, windOverride, provider)}"
-                        "pressure" -> "${value.roundToInt()} ${pressureLabelFor(pressureOverride)}"
-                        else -> "${value.roundToInt()}°"
-                    }
-                    "${epochTime(epoch, "h a")} · $valueText" + (precip?.let { " · 💧$it%" } ?: "")
-                } else {
-                    "Drag to scrub · bars: precipitation chance · ${rainSoonText(hourly)}"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
