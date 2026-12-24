@@ -2779,7 +2779,7 @@ private fun compass(degrees: Double?): String {
 
 private fun epochTime(epochSeconds: Long, pattern: String): String =
     Instant.ofEpochSecond(epochSeconds).atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern(pattern, Locale.ROOT))
+        .format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 
 private fun formatClock(millis: Long?): String {
     if (millis == null || millis <= 0) return "never"

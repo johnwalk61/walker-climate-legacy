@@ -624,7 +624,7 @@ private fun skyGradientBitmap(): Bitmap {
 
 private fun epochTimeLabel(epochSeconds: Long, pattern: String): String =
     java.time.Instant.ofEpochSecond(epochSeconds).atZone(java.time.ZoneId.systemDefault())
-        .format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.ROOT))
+        .format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.getDefault()))
 
 private fun symbolFor(icon: String): String = when (icon) {
     "clear-day" -> "☀"
