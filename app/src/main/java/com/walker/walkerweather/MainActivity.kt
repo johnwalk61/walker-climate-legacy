@@ -968,6 +968,7 @@ fun App(
                             .alpha(collapseProgress)
                     ) {
                         Surface(
+                            onClick = { scope.launch { scrollState.animateScrollTo(0) } },
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = if (flatLayoutOn) 0.55f else 0.88f),
                             shadowElevation = 4.dp,
