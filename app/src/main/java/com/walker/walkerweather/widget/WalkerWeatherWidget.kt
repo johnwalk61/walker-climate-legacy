@@ -561,45 +561,75 @@ class WalkerWeatherHourlyWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val (data, placeName) = loadForecastWidgetData(context, id)
-        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        val bgMode = context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getString("widget_background", "theme") ?: "theme"
+        val systemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+        val themePrefs = context.getSharedPreferences("walker_weather_preferences", Context.MODE_PRIVATE)
+        val themeDark = if (themePrefs.contains("dark_theme")) {
+            themePrefs.getBoolean("dark_theme", systemNight)
+        } else {
+            systemNight
+        }
+        val useLightText = when (bgMode) {
+            "light" -> false
+            "dark", "translucent", "sky", "transparent" -> true
+            else -> themeDark
+        }
 
         provideContent {
             GlanceTheme {
+                val contentColor = if (useLightText) FixedColorProvider(Color.White) else FixedColorProvider(Color(0xFF1A1C1E))
+                val subColor = if (useLightText) FixedColorProvider(Color(0xCCFFFFFF)) else FixedColorProvider(Color(0xFF5F6368))
+                val bgProvider = when (bgMode) {
+                    "dark" -> FixedColorProvider(Color(0xFF10151D))
+                    "light" -> FixedColorProvider(Color(0xFFF4F8FB))
+                    "translucent" -> FixedColorProvider(Color(0x99000000))
+                    "transparent", "sky" -> null
+                    else -> FixedColorProvider(if (themeDark) Color(0xFF141218) else Color(0xFFFFFBFE))
+                }
                 Box(
                     GlanceModifier.fillMaxSize()
-                        .background(GlanceTheme.colors.surface)
+                        .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
                         .padding(12.dp)
                         .clickable(actionStartActivity<MainActivity>())
                 ) {
+                    if (bgMode == "sky") {
+                        Image(
+                            provider = ImageProvider(skyGradientBitmap()),
+                            contentDescription = null,
+                            modifier = GlanceModifier.fillMaxSize(),
+                            contentScale = androidx.glance.layout.ContentScale.Crop
+                        )
+                    }
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 placeName?.takeIf { it.isNotBlank() } ?: "Hourly forecast",
-                                style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold),
                                 modifier = GlanceModifier.defaultWeight()
                             )
                             Text(
                                 "Next hours",
-                                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp)
+                                style = TextStyle(color = subColor, fontSize = 11.sp)
                             )
                         }
                         Spacer(modifier = GlanceModifier.height(8.dp))
                         if (data == null) {
                             Text(
                                 "Open Walker Climate to load",
-                                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp)
+                                style = TextStyle(color = subColor, fontSize = 13.sp)
                             )
                         } else {
                             val widgetSize = LocalSize.current
                             val cols = (widgetSize.width.value / 68f).toInt().coerceIn(3, 12)
                             val sparkValues = data.hourly.drop(1).take(12).mapNotNull { it.temperature }
-                            val sparkBitmap = remember(sparkValues, isNight) {
+                            val sparkBitmap = remember(sparkValues, useLightText) {
                                 val density = context.resources.displayMetrics.density
                                 runCatching {
                                     renderSparklineBitmap(
                                         values = sparkValues,
-                                        colorInt = if (isNight) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
+                                        colorInt = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
                                         widthPx = (widgetSize.width.value * density * 0.94f).toInt().coerceAtLeast(2),
                                         heightPx = (16 * density).toInt().coerceAtLeast(2)
                                     )
@@ -622,18 +652,18 @@ class WalkerWeatherHourlyWidget : GlanceAppWidget() {
                                     ) {
                                         Text(
                                             epochTimeLabel(hour.epoch, "h a"),
-                                            style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            style = TextStyle(color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         )
-                                        Text(hEmoji, style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 20.sp))
+                                        Text(hEmoji, style = TextStyle(color = contentColor, fontSize = 20.sp))
                                         Text(
                                             "${hour.temperature?.roundToInt() ?: "—"}°",
-                                            style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            style = TextStyle(color = contentColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                         )
                                         hour.precipProbability?.let { p ->
                                             val pct = (if (p <= 1.0) p * 100 else p).roundToInt()
                                             Text(
                                                 "💧$pct%",
-                                                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp)
+                                                style = TextStyle(color = subColor, fontSize = 11.sp)
                                             )
                                         }
                                     }
@@ -665,31 +695,64 @@ class WalkerWeatherDailyWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val (data, placeName) = loadForecastWidgetData(context, id)
 
+        val bgMode = context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getString("widget_background", "theme") ?: "theme"
+        val systemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val themePrefs = context.getSharedPreferences("walker_weather_preferences", Context.MODE_PRIVATE)
+        val themeDark = if (themePrefs.contains("dark_theme")) {
+            themePrefs.getBoolean("dark_theme", systemNight)
+        } else {
+            systemNight
+        }
+        val useLightText = when (bgMode) {
+            "light" -> false
+            "dark", "translucent", "sky", "transparent" -> true
+            else -> themeDark
+        }
+
         provideContent {
             GlanceTheme {
+                val contentColor = if (useLightText) FixedColorProvider(Color.White) else FixedColorProvider(Color(0xFF1A1C1E))
+                val subColor = if (useLightText) FixedColorProvider(Color(0xCCFFFFFF)) else FixedColorProvider(Color(0xFF5F6368))
+                val bgProvider = when (bgMode) {
+                    "dark" -> FixedColorProvider(Color(0xFF10151D))
+                    "light" -> FixedColorProvider(Color(0xFFF4F8FB))
+                    "translucent" -> FixedColorProvider(Color(0x99000000))
+                    "transparent", "sky" -> null
+                    else -> FixedColorProvider(if (themeDark) Color(0xFF141218) else Color(0xFFFFFBFE))
+                }
                 Box(
                     GlanceModifier.fillMaxSize()
-                        .background(GlanceTheme.colors.surface)
+                        .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
                         .padding(12.dp)
                         .clickable(actionStartActivity<MainActivity>())
                 ) {
+                    if (bgMode == "sky") {
+                        Image(
+                            provider = ImageProvider(skyGradientBitmap()),
+                            contentDescription = null,
+                            modifier = GlanceModifier.fillMaxSize(),
+                            contentScale = androidx.glance.layout.ContentScale.Crop
+                        )
+                    }
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 placeName?.takeIf { it.isNotBlank() } ?: "Daily forecast",
-                                style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold),
                                 modifier = GlanceModifier.defaultWeight()
                             )
                             Text(
                                 "Next days",
-                                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp)
+                                style = TextStyle(color = subColor, fontSize = 11.sp)
                             )
                         }
                         Spacer(modifier = GlanceModifier.height(8.dp))
                         if (data == null || data.daily.isEmpty()) {
                             Text(
                                 "Open Walker Climate to load",
-                                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp)
+                                style = TextStyle(color = subColor, fontSize = 13.sp)
                             )
                         } else {
                             val widgetSize = LocalSize.current
@@ -703,22 +766,22 @@ class WalkerWeatherDailyWidget : GlanceAppWidget() {
                                     ) {
                                         Text(
                                             if (index == 0) "Today" else epochTimeLabel(day.epoch, "EEE"),
-                                            style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            style = TextStyle(color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         )
                                         Text(
                                             epochTimeLabel(day.epoch, "MMM d"),
-                                            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp)
+                                            style = TextStyle(color = subColor, fontSize = 10.sp)
                                         )
-                                        Text(dEmoji, style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 20.sp))
+                                        Text(dEmoji, style = TextStyle(color = contentColor, fontSize = 20.sp))
                                         Text(
                                             "${day.tempHigh?.roundToInt() ?: "—"}°/${day.tempLow?.roundToInt() ?: "—"}°",
-                                            style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         )
                                         day.precipProbability?.let { p ->
                                             val pct = (if (p <= 1.0) p * 100 else p).roundToInt()
                                             Text(
                                                 "💧$pct%",
-                                                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp)
+                                                style = TextStyle(color = subColor, fontSize = 11.sp)
                                             )
                                         }
                                     }
