@@ -59,6 +59,19 @@ val WidgetPlaceNameKey = stringPreferencesKey("widget_place_name")
 val WidgetPlaceLatitudeKey = stringPreferencesKey("widget_place_latitude")
 val WidgetPlaceLongitudeKey = stringPreferencesKey("widget_place_longitude")
 
+/** Reverse-geocode a place name ("Toronto, Ontario") for widget labels when
+ *  the configured name is missing or the generic "Main location" fallback. */
+private suspend fun resolveWidgetPlaceName(context: Context, latitude: Double, longitude: Double): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val results = android.location.Geocoder(context, java.util.Locale.getDefault())
+                .getFromLocation(latitude, longitude, 1)
+            val place = results?.firstOrNull()
+            listOfNotNull(place?.locality ?: place?.subAdminArea, place?.adminArea)
+                .filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
 /** Home-screen widget: current temperature/condition, today's high/low, next precip chance. */
 class WalkerWeatherWidget : GlanceAppWidget() {
     // Exact gives us the real size on every resize (like Overcast), so the
@@ -73,6 +86,11 @@ class WalkerWeatherWidget : GlanceAppWidget() {
         val placeName = glancePrefs[WidgetPlaceNameKey]
         val placeLat = glancePrefs[WidgetPlaceLatitudeKey]?.toDoubleOrNull()
         val placeLon = glancePrefs[WidgetPlaceLongitudeKey]?.toDoubleOrNull()
+        val resolvedPlaceName = if ((placeName.isNullOrBlank() || placeName == "Main location") && placeLat != null && placeLon != null) {
+            resolveWidgetPlaceName(context, placeLat, placeLon) ?: placeName
+        } else {
+            placeName
+        }
         val securePrefs = EncryptedSharedPreferences.create(
             "walker_weather_secure",
             MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
@@ -181,7 +199,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         val forecastHeight = if (showStrip) (widgetSize.height * 0.40f).coerceIn(64.dp, 120.dp) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
                         val labelsReserve = (if (nextPrecip != null) 56.dp else 40.dp) +
-                            if (!placeName.isNullOrBlank()) 16.dp else 0.dp
+                            if (!resolvedPlaceName.isNullOrBlank()) 16.dp else 0.dp
                         val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - forecastGap).coerceAtLeast(36.dp)
                         val tempBitmap = remember(temp, widgetSize, bgMode) {
                             val density = context.resources.displayMetrics.density
@@ -195,7 +213,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                 )
                             }.getOrNull()
                         }
-                        placeName?.let { label ->
+                        resolvedPlaceName?.let { label ->
                             Text(
                                 label,
                                 style = TextStyle(color = subColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -407,6 +425,11 @@ class WalkerWeatherLockscreenWidget : GlanceAppWidget() {
         val placeName = glancePrefs[WidgetPlaceNameKey]
         val placeLat = glancePrefs[WidgetPlaceLatitudeKey]?.toDoubleOrNull()
         val placeLon = glancePrefs[WidgetPlaceLongitudeKey]?.toDoubleOrNull()
+        val resolvedPlaceName = if ((placeName.isNullOrBlank() || placeName == "Main location") && placeLat != null && placeLon != null) {
+            resolveWidgetPlaceName(context, placeLat, placeLon) ?: placeName
+        } else {
+            placeName
+        }
         val securePrefs = EncryptedSharedPreferences.create(
             "walker_weather_secure",
             MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
@@ -485,7 +508,7 @@ class WalkerWeatherLockscreenWidget : GlanceAppWidget() {
                                 }
                             }
                             val footerParts = mutableListOf<String>()
-                            if (!placeName.isNullOrBlank()) footerParts += placeName
+                            if (!resolvedPlaceName.isNullOrBlank()) footerParts += resolvedPlaceName
                             nextPrecip?.let { p ->
                                 val pct = if (p <= 1.0) p * 100 else p
                                 footerParts += "💧${pct.roundToInt()}%"
@@ -515,6 +538,11 @@ private suspend fun GlanceAppWidget.loadForecastWidgetData(context: Context, id:
     val placeName = glancePrefs[WidgetPlaceNameKey]
     val placeLat = glancePrefs[WidgetPlaceLatitudeKey]?.toDoubleOrNull()
     val placeLon = glancePrefs[WidgetPlaceLongitudeKey]?.toDoubleOrNull()
+    val resolvedPlaceName = if ((placeName.isNullOrBlank() || placeName == "Main location") && placeLat != null && placeLon != null) {
+        resolveWidgetPlaceName(context, placeLat, placeLon) ?: placeName
+    } else {
+        placeName
+    }
     val securePrefs = EncryptedSharedPreferences.create(
         "walker_weather_secure",
         MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
@@ -551,7 +579,7 @@ private suspend fun GlanceAppWidget.loadForecastWidgetData(context: Context, id:
     } else {
         cachedData
     }
-    return data to placeName
+    return data to resolvedPlaceName
 }
 
 /** Hourly forecast widget: next-hours columns (time, icon, temp, precip)

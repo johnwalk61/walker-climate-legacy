@@ -2828,6 +2828,21 @@ class ConfigureWidgetActivity : ComponentActivity() {
         val mainLon = securePrefs?.getString("longitude", "")?.toDoubleOrNull()
         val mainName = currentPlaceName(this).ifBlank { "Main location" }
         setContent {
+            var resolvedMainName by remember { mutableStateOf(mainName) }
+            LaunchedEffect(mainLat, mainLon) {
+                if (mainLat != null && mainLon != null && mainName == "Main location") {
+                    val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val results = Geocoder(this@ConfigureWidgetActivity, Locale.getDefault())
+                                .getFromLocation(mainLat, mainLon, 1)
+                            val place = results?.firstOrNull()
+                            listOfNotNull(place?.locality ?: place?.subAdminArea, place?.adminArea)
+                                .filter { it.isNotBlank() }.joinToString(", ")
+                        }.getOrNull().orEmpty()
+                    }
+                    if (resolved.isNotBlank()) resolvedMainName = resolved
+                }
+            }
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Column(
                     Modifier.fillMaxSize().padding(16.dp),
@@ -2836,9 +2851,9 @@ class ConfigureWidgetActivity : ComponentActivity() {
                     Text("Choose widget location", style = MaterialTheme.typography.headlineSmall)
                     Text("This widget instance will show weather for:", style = MaterialTheme.typography.bodyMedium)
                     Button(
-                        onClick = { choose(mainName, mainLat, mainLon) },
+                        onClick = { choose(resolvedMainName, mainLat, mainLon) },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("📍 $mainName (main)") }
+                    ) { Text("📍 $resolvedMainName (main)") }
                     places.forEach { place ->
                         OutlinedButton(
                             onClick = { choose(place.name, place.latitude, place.longitude) },
