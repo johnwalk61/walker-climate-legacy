@@ -224,7 +224,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     context = context,
                                     temperature = epochTimeLabel(nowEpoch, "h:mm"),
                                     maxWidthPx = (widgetSize.width.value * density * 0.42f).toInt(),
-                                    maxHeightPx = (tempHeight.value * density * 0.55f).toInt(),
+                                    maxHeightPx = (tempHeight.value * density * 0.85f).toInt(),
                                     color = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt()
                                 )
                             }.getOrNull()
@@ -242,12 +242,12 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         Image(
                                             provider = ImageProvider(timeBitmap),
                                             contentDescription = null,
-                                            modifier = GlanceModifier.height(tempHeight * 0.55f)
+                                            modifier = GlanceModifier.height(tempHeight * 0.85f)
                                         )
                                     } else {
                                         Text(
                                             epochTimeLabel(System.currentTimeMillis() / 1000, "h:mm"),
-                                            style = TextStyle(color = contentColor, fontSize = (tempHeight.value * 0.4f).sp, fontWeight = FontWeight.Bold)
+                                            style = TextStyle(color = contentColor, fontSize = (tempHeight.value * 0.6f).sp, fontWeight = FontWeight.Bold)
                                         )
                                     }
                                     Text(
@@ -321,7 +321,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                             "${temp.roundToInt()}°",
                                             style = TextStyle(
                                                 color = contentColor,
-                                                fontSize = (tempHeight.value * 0.45f).sp,
+                                                fontSize = (tempHeight.value * 0.75f).sp,
                                                 fontWeight = FontWeight.Bold,
                                             ),
                                         )
@@ -384,7 +384,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         )
                                     }.getOrNull()
                                 }
-                                if (sparkBitmap != null && sparkValues.size >= 2) {
+                                if (!isWide && sparkBitmap != null && sparkValues.size >= 2) {
                                     Image(
                                         provider = ImageProvider(sparkBitmap),
                                         contentDescription = null,
@@ -393,7 +393,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
                                 Row(
-                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(40.dp))
+                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (!isWide && sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(40.dp))
                                         .clickable(
                                             androidx.glance.appwidget.action.actionStartActivity(
                                                 Intent(context, MainActivity::class.java).apply {
