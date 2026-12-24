@@ -1,26 +1,42 @@
 package com.walker.walkerweather.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.util.Log
-import androidx.glance.appwidget.updateAll
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** Fire-and-forget widget updates on a detached scope (survives the caller
- *  finishing, e.g. closing the app right after tapping Update). Updates every
- *  widget class: main, hourly, daily and lock-screen. */
+ *  finishing, e.g. closing the app right after tapping Update).
+ *
+ *  Updates are routed explicitly by receiver component (AppWidgetManager
+ *  widget IDs per receiver, updated with that receiver's widget class)
+ *  rather than via Glance's class->receiver mapping, whose cached datastore
+ *  can go stale/confuse classes when several Glance widget classes coexist —
+ *  that made the hourly/daily widgets occasionally refresh with the main
+ *  widget's big-temperature layout. */
 object WalkerWeatherWidgetProvider {
     fun updateAll(context: Context) {
         CoroutineScope(Dispatchers.Default).launch {
-            runCatching { WalkerWeatherWidget.updateAllWidgets(context) }
-                .onFailure { Log.e("WalkerWeatherWidget", "Widget update failed", it) }
-            runCatching { WalkerWeatherHourlyWidget.updateAllWidgets(context) }
-                .onFailure { Log.e("WalkerWeatherWidget", "Hourly widget update failed", it) }
-            runCatching { WalkerWeatherDailyWidget.updateAllWidgets(context) }
-                .onFailure { Log.e("WalkerWeatherWidget", "Daily widget update failed", it) }
-            runCatching { WalkerWeatherLockscreenWidget().updateAll(context) }
-                .onFailure { Log.e("WalkerWeatherWidget", "Lock-screen widget update failed", it) }
+            val appContext = context.applicationContext
+            val awm = AppWidgetManager.getInstance(appContext)
+            val manager = GlanceAppWidgetManager(appContext)
+            suspend fun updateReceiver(receiver: Class<*>, widget: GlanceAppWidget, label: String) {
+                runCatching {
+                    val ids = awm.getAppWidgetIds(ComponentName(appContext, receiver))
+                    ids.forEach { widgetId ->
+                        widget.update(appContext, manager.getGlanceIdBy(widgetId))
+                    }
+                }.onFailure { Log.e("WalkerWeatherWidget", "$label widget update failed", it) }
+            }
+            updateReceiver(WalkerWeatherWidgetReceiver::class.java, WalkerWeatherWidget(), "Main")
+            updateReceiver(WalkerWeatherHourlyWidgetReceiver::class.java, WalkerWeatherHourlyWidget(), "Hourly")
+            updateReceiver(WalkerWeatherDailyWidgetReceiver::class.java, WalkerWeatherDailyWidget(), "Daily")
+            updateReceiver(WalkerWeatherLockscreenReceiver::class.java, WalkerWeatherLockscreenWidget(), "Lock-screen")
         }
     }
 }
