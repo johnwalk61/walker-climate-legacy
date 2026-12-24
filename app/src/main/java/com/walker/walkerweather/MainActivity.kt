@@ -461,6 +461,17 @@ fun App(
     } else {
         MaterialTheme.colorScheme
     }
+    // Flat-mode typography polish: tracked, semibold section titles.
+    val contentTypography = if (flatLayoutOn) {
+        val typo = MaterialTheme.typography
+        typo.copy(
+            titleMedium = typo.titleMedium.copy(letterSpacing = 0.8.sp, fontWeight = FontWeight.Bold),
+            titleSmall = typo.titleSmall.copy(letterSpacing = 0.5.sp, fontWeight = FontWeight.Bold),
+            labelLarge = typo.labelLarge.copy(letterSpacing = 0.6.sp)
+        )
+    } else {
+        MaterialTheme.typography
+    }
     var chartSelectedIndex by remember { mutableIntStateOf(-1) }
     var selectedHour by remember { mutableStateOf<HourEntry?>(null) }
     var selectedDay by remember { mutableStateOf<DayEntry?>(null) }
@@ -564,10 +575,11 @@ fun App(
                 val windUnit = when (units) { "us", "uk2" -> "mph"; "ca" -> "km/h"; else -> "m/s" }
                 val distUnit = if (units == "us" || units == "uk2") "mi" else "km"
                 val pressureUnit = if (units == "us") "inHg" else "hPa"
-                MaterialTheme(colorScheme = contentColorScheme) {
+                MaterialTheme(colorScheme = contentColorScheme, typography = contentTypography) {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(scrollState).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Modifier.fillMaxSize().verticalScroll(scrollState)
+                        .padding(horizontal = if (flatLayoutOn) 18.dp else 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (flatLayoutOn) 18.dp else 10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -850,10 +862,13 @@ fun App(
                     val weekMin = data.daily.mapNotNull { it.tempLow }.minOrNull()
                     val weekMax = data.daily.mapNotNull { it.tempHigh }.maxOrNull()
                     val weekRange = ((weekMax ?: 0.0) - (weekMin ?: 0.0)).coerceAtLeast(1.0)
-                    data.daily.forEach { day ->
+                    data.daily.forEachIndexed { dayIndex, day ->
                         val isExpanded = expandedDayEpoch == day.epoch
                         Card(Modifier.fillMaxWidth().clickable { expandedDayEpoch = if (isExpanded) -1L else day.epoch }) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (flatLayoutOn && dayIndex > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f))
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(epochTime(day.epoch, "EEE, MMM d"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -954,7 +969,7 @@ fun App(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (flatLayoutOn) 0.55f else 0.88f),
                             shadowElevation = 4.dp,
                             modifier = Modifier.align(Alignment.Center)
                         ) {
