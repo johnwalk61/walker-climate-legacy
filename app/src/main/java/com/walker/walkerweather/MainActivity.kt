@@ -464,6 +464,7 @@ fun App(
     var chartSelectedIndex by remember { mutableIntStateOf(-1) }
     var selectedHour by remember { mutableStateOf<HourEntry?>(null) }
     var selectedDay by remember { mutableStateOf<DayEntry?>(null) }
+    var expandedDayEpoch by remember { mutableLongStateOf(-1L) }
     var showAlertsDialog by remember { mutableStateOf(false) }
     // Widget tap-zone deep links: scroll to the hourly/daily section once measured.
     var hourlySectionY by remember { mutableIntStateOf(-1) }
@@ -844,34 +845,83 @@ fun App(
                         }
                     }
 
-                    // Daily strip
+                    // Daily list (Overcast-style rows; tap a day to expand its hours)
                     Text("Next days", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(top = 4.dp).onGloballyPositioned { dailySectionY = it.positionInParent().y.toInt() })
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(data.daily) { day ->
-                            Card(Modifier.width(128.dp).clickable { selectedDay = day }) {
-                                Column(
-                                    Modifier.padding(12.dp).fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(epochTime(day.epoch, "EEE"), style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                                    Text(epochTime(day.epoch, "MMM d"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val weekMin = data.daily.mapNotNull { it.tempLow }.minOrNull()
+                    val weekMax = data.daily.mapNotNull { it.tempHigh }.maxOrNull()
+                    val weekRange = ((weekMax ?: 0.0) - (weekMin ?: 0.0)).coerceAtLeast(1.0)
+                    data.daily.forEach { day ->
+                        val isExpanded = expandedDayEpoch == day.epoch
+                        Card(Modifier.fillMaxWidth().clickable { expandedDayEpoch = if (isExpanded) -1L else day.epoch }) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(epochTime(day.epoch, "EEE, MMM d"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text(conditionDisplay(day.icon).second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
                                     WeatherGlyph(icon = day.icon, style = iconStyle, size = 28.dp)
-                                    Text(
-                                        "${day.tempHigh?.roundToInt() ?: "—"}° / ${day.tempLow?.roundToInt() ?: "—"}°",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                                    )
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         "💧${percentText(day.precipProbability?.let { if (it <= 1.0) (it * 100).toString() else it.toString() } ?: "")}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = Color(0xFF7FB2E5)),
+                                        maxLines = 1
                                     )
-                                    Text(
-                                        "💨 ${day.windSpeed?.let { "${it.roundToInt()} $windUnit" } ?: "—"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("${day.tempLow?.roundToInt() ?: "—"}°", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Box(
+                                        Modifier.width(64.dp).height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        val loFrac = if (weekMin != null && weekMax != null) (((day.tempLow ?: weekMin) - weekMin) / weekRange).coerceIn(0.0, 1.0) else 0.0
+                                        val hiFrac = if (weekMin != null && weekMax != null) (((day.tempHigh ?: weekMax) - weekMin) / weekRange).coerceIn(0.0, 1.0) else 1.0
+                                        Box(
+                                            Modifier
+                                                .offset(x = (64 * loFrac).dp)
+                                                .width(((hiFrac - loFrac) * 64).dp.coerceAtLeast(6.dp))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(50))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color(0xFF7FB2E5), Color(0xFFFFC94D), Color(0xFFE8734A))
+                                                    )
+                                                )
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("${day.tempHigh?.roundToInt() ?: "—"}°", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isExpanded) "▴" else "▾", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (isExpanded) {
+                                    val dayDate = Instant.ofEpochSecond(day.epoch).atZone(ZoneId.systemDefault()).toLocalDate()
+                                    val dayHours = data.hourly.filter { entry ->
+                                        Instant.ofEpochSecond(entry.epoch).atZone(ZoneId.systemDefault()).toLocalDate() == dayDate
+                                    }
+                                    if (dayHours.isEmpty()) {
+                                        Text("No hourly data for this day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    } else {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(dayHours) { hour ->
+                                                Column(
+                                                    Modifier.width(60.dp).padding(4.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Text(epochTime(hour.epoch, "h a"), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                    WeatherGlyph(icon = hour.icon, style = iconStyle, size = 20.dp)
+                                                    Text("${hour.temperature?.roundToInt() ?: "—"}°", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                                    Text(
+                                                        "💧${percentText(hour.precipProbability?.let { if (it <= 1.0) (it * 100).toString() else it.toString() } ?: "")}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
