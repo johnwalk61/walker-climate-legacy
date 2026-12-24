@@ -2814,15 +2814,18 @@ class ConfigureWidgetActivity : ComponentActivity() {
             return
         }
         val places = loadPlaces(this)
-        val securePrefs = androidx.security.crypto.EncryptedSharedPreferences.create(
-            "walker_weather_secure",
-            androidx.security.crypto.MasterKeys.getOrCreate(androidx.security.crypto.MasterKeys.AES256_GCM_SPEC),
-            this,
-            androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-        val mainLat = securePrefs.getString("latitude", "")?.toDoubleOrNull()
-        val mainLon = securePrefs.getString("longitude", "")?.toDoubleOrNull()
+        // Guarded: a failure here must never abort widget placement.
+        val securePrefs = runCatching {
+            androidx.security.crypto.EncryptedSharedPreferences.create(
+                "walker_weather_secure",
+                androidx.security.crypto.MasterKeys.getOrCreate(androidx.security.crypto.MasterKeys.AES256_GCM_SPEC),
+                this,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrNull()
+        val mainLat = securePrefs?.getString("latitude", "")?.toDoubleOrNull()
+        val mainLon = securePrefs?.getString("longitude", "")?.toDoubleOrNull()
         val mainName = currentPlaceName(this).ifBlank { "Main location" }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
@@ -2832,12 +2835,10 @@ class ConfigureWidgetActivity : ComponentActivity() {
                 ) {
                     Text("Choose widget location", style = MaterialTheme.typography.headlineSmall)
                     Text("This widget instance will show weather for:", style = MaterialTheme.typography.bodyMedium)
-                    if (mainLat != null && mainLon != null) {
-                        Button(
-                            onClick = { choose(mainName, mainLat, mainLon) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("📍 $mainName (main)") }
-                    }
+                    Button(
+                        onClick = { choose(mainName, mainLat, mainLon) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("📍 $mainName (main)") }
                     places.forEach { place ->
                         OutlinedButton(
                             onClick = { choose(place.name, place.latitude, place.longitude) },
@@ -2857,15 +2858,20 @@ class ConfigureWidgetActivity : ComponentActivity() {
         }
     }
 
-    private fun choose(name: String, latitude: Double, longitude: Double) {
+    private fun choose(name: String, latitude: Double?, longitude: Double?) {
         lifecycleScope.launch {
             runCatching {
                 val manager = GlanceAppWidgetManager(this@ConfigureWidgetActivity)
                 val glanceId = manager.getGlanceIdBy(appWidgetId)
                 updateAppWidgetState(this@ConfigureWidgetActivity, glanceId) { prefs ->
                     prefs[WidgetPlaceNameKey] = name
-                    prefs[WidgetPlaceLatitudeKey] = latitude.toString()
-                    prefs[WidgetPlaceLongitudeKey] = longitude.toString()
+                    if (latitude != null && longitude != null) {
+                        prefs[WidgetPlaceLatitudeKey] = latitude.toString()
+                        prefs[WidgetPlaceLongitudeKey] = longitude.toString()
+                    } else {
+                        prefs.remove(WidgetPlaceLatitudeKey)
+                        prefs.remove(WidgetPlaceLongitudeKey)
+                    }
                 }
                 val providerClass = AppWidgetManager.getInstance(this@ConfigureWidgetActivity)
                     .getAppWidgetInfo(appWidgetId)?.provider?.className
