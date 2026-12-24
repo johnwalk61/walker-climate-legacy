@@ -194,6 +194,8 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                     } else {
                         // Scale the tall temperature to the actual widget height.
                         val widgetSize = LocalSize.current
+                        // Wide widgets (>=300dp) use a time-left / temp-right layout.
+                        val isWide = widgetSize.width >= 300.dp
                         // Like Overcast: the forecast strip gets a share of the height
                         // once the widget is tall enough; temperature takes the rest.
                         val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
@@ -214,6 +216,19 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                 )
                             }.getOrNull()
                         }
+                        val nowEpoch = System.currentTimeMillis() / 1000
+                        val timeBitmap = remember(nowEpoch / 60, widgetSize, bgMode) {
+                            val density = context.resources.displayMetrics.density
+                            runCatching {
+                                renderTallTemperature(
+                                    context = context,
+                                    temperature = epochTimeLabel(nowEpoch, "h:mm"),
+                                    maxWidthPx = (widgetSize.width.value * density * 0.42f).toInt(),
+                                    maxHeightPx = (tempHeight.value * density * 0.55f).toInt(),
+                                    color = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt()
+                                )
+                            }.getOrNull()
+                        }
                         resolvedPlaceName?.let { label ->
                             Text(
                                 label,
@@ -221,7 +236,27 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                             )
                         }
                         Row(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                            when (iconStyle) {
+                            if (isWide) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    if (timeBitmap != null) {
+                                        Image(
+                                            provider = ImageProvider(timeBitmap),
+                                            contentDescription = null,
+                                            modifier = GlanceModifier.height(tempHeight * 0.55f)
+                                        )
+                                    } else {
+                                        Text(
+                                            epochTimeLabel(System.currentTimeMillis() / 1000, "h:mm"),
+                                            style = TextStyle(color = contentColor, fontSize = (tempHeight.value * 0.4f).sp, fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                    Text(
+                                        epochTimeLabel(System.currentTimeMillis() / 1000, "EEE, MMM d"),
+                                        style = TextStyle(color = subColor, fontSize = 11.sp)
+                                    )
+                                }
+                                Spacer(modifier = GlanceModifier.width(14.dp))
+                            } else when (iconStyle) {
                                 "none" -> {}
                                 "symbols" -> {
                                     Text(
@@ -275,7 +310,28 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     Spacer(modifier = GlanceModifier.width(6.dp))
                                 }
                             }
-                            if (tempBitmap != null) {
+                            if (isWide) {
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (iconStyle != "none") {
+                                            Text(emoji, style = TextStyle(color = contentColor, fontSize = 22.sp))
+                                            Spacer(modifier = GlanceModifier.width(6.dp))
+                                        }
+                                        Text(
+                                            "${temp.roundToInt()}°",
+                                            style = TextStyle(
+                                                color = contentColor,
+                                                fontSize = (tempHeight.value * 0.45f).sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                        )
+                                    }
+                                    Text(
+                                        "$label · H ${today?.tempHigh?.roundToInt() ?: "—"}° L ${today?.tempLow?.roundToInt() ?: "—"}°",
+                                        style = TextStyle(color = subColor, fontSize = 12.sp),
+                                    )
+                                }
+                            } else if (tempBitmap != null) {
                                 Image(
                                     provider = ImageProvider(tempBitmap),
                                     contentDescription = null,
@@ -292,13 +348,15 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                 )
                             }
                         }
-                        Text(
-                            text = "$label · H ${today?.tempHigh?.roundToInt() ?: "—"}° L ${today?.tempLow?.roundToInt() ?: "—"}°",
-                            style = TextStyle(
-                                color = subColor,
-                                fontSize = 13.sp,
-                            ),
-                        )
+                        if (!isWide) {
+                            Text(
+                                text = "$label · H ${today?.tempHigh?.roundToInt() ?: "—"}° L ${today?.tempLow?.roundToInt() ?: "—"}°",
+                                style = TextStyle(
+                                    color = subColor,
+                                    fontSize = 13.sp,
+                                ),
+                            )
+                        }
                         if (nextPrecip != null) {
                             val pct = if (nextPrecip <= 1.0) nextPrecip * 100 else nextPrecip
                             Text(
