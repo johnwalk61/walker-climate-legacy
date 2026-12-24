@@ -87,11 +87,6 @@ class WalkerWeatherWidget : GlanceAppWidget() {
         val placeName = glancePrefs[WidgetPlaceNameKey]
         val placeLat = glancePrefs[WidgetPlaceLatitudeKey]?.toDoubleOrNull()
         val placeLon = glancePrefs[WidgetPlaceLongitudeKey]?.toDoubleOrNull()
-        val resolvedPlaceName = if ((placeName.isNullOrBlank() || placeName == "Main location") && placeLat != null && placeLon != null) {
-            resolveWidgetPlaceName(context, placeLat, placeLon) ?: placeName
-        } else {
-            placeName
-        }
         val securePrefs = EncryptedSharedPreferences.create(
             "walker_weather_secure",
             MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
@@ -201,8 +196,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
                         val forecastHeight = if (showStrip) (widgetSize.height * 0.40f).coerceIn(64.dp, 120.dp) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
-                        val labelsReserve = (if (nextPrecip != null) 56.dp else 40.dp) +
-                            if (!resolvedPlaceName.isNullOrBlank()) 16.dp else 0.dp
+                        val labelsReserve = 40.dp
                         val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - forecastGap).coerceAtLeast(36.dp)
                         val tempBitmap = remember(temp, widgetSize, bgMode) {
                             val density = context.resources.displayMetrics.density
@@ -228,12 +222,6 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     color = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt()
                                 )
                             }.getOrNull()
-                        }
-                        resolvedPlaceName?.let { label ->
-                            Text(
-                                label,
-                                style = TextStyle(color = subColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            )
                         }
                         Row(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
                             if (isWide) {
@@ -354,16 +342,6 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                 style = TextStyle(
                                     color = subColor,
                                     fontSize = 13.sp,
-                                ),
-                            )
-                        }
-                        if (nextPrecip != null) {
-                            val pct = if (nextPrecip <= 1.0) nextPrecip * 100 else nextPrecip
-                            Text(
-                                text = "💧${pct.roundToInt()}% precip",
-                                style = TextStyle(
-                                    color = subColor,
-                                    fontSize = 12.sp,
                                 ),
                             )
                         }
