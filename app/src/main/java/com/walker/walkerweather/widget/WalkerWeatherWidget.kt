@@ -177,7 +177,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         // Like Overcast: the forecast strip gets a share of the height
                         // once the widget is tall enough; temperature takes the rest.
                         val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
-                        val forecastHeight = if (showStrip) (widgetSize.height * 0.36f).coerceIn(56.dp, 120.dp) else 0.dp
+                        val forecastHeight = if (showStrip) (widgetSize.height * 0.40f).coerceIn(64.dp, 120.dp) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
                         val labelsReserve = (if (nextPrecip != null) 56.dp else 40.dp) +
                             if (!placeName.isNullOrBlank()) 16.dp else 0.dp
@@ -302,7 +302,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                             values = sparkValues,
                                             colorInt = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
                                             widthPx = (widgetSize.width.value * density * 0.92f).toInt().coerceAtLeast(2),
-                                            heightPx = (18 * density).toInt().coerceAtLeast(2)
+                                            heightPx = (14 * density).toInt().coerceAtLeast(2)
                                         )
                                     }.getOrNull()
                                 }
@@ -310,12 +310,12 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     Image(
                                         provider = ImageProvider(sparkBitmap),
                                         contentDescription = null,
-                                        modifier = GlanceModifier.fillMaxWidth().height(18.dp)
+                                        modifier = GlanceModifier.fillMaxWidth().height(14.dp)
                                     )
-                                    Spacer(modifier = GlanceModifier.height(4.dp))
+                                    Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
                                 Row(
-                                    GlanceModifier.fillMaxWidth().height((forecastHeight - 22.dp).coerceAtLeast(40.dp))
+                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(40.dp))
                                         .clickable(
                                             androidx.glance.appwidget.action.actionStartActivity(
                                                 Intent(context, MainActivity::class.java).apply {
@@ -332,18 +332,18 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                             modifier = GlanceModifier.defaultWeight(),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Text(hEmoji, style = TextStyle(color = contentColor, fontSize = 15.sp))
+                                            Text(hEmoji, style = TextStyle(color = contentColor, fontSize = 13.sp))
                                             Text(
                                                 "${hour.temperature?.roundToInt() ?: "—"}°",
-                                                style = TextStyle(color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                style = TextStyle(color = contentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             )
                                             hour.precipProbability?.let { p ->
                                                 val pct = (if (p <= 1.0) p * 100 else p).roundToInt()
-                                                Text("💧$pct%", style = TextStyle(color = subColor, fontSize = 10.sp))
+                                                Text("💧$pct%", style = TextStyle(color = subColor, fontSize = 9.sp))
                                             }
                                             Text(
                                                 epochTimeLabel(hour.epoch, "h a"),
-                                                style = TextStyle(color = subColor, fontSize = 11.sp)
+                                                style = TextStyle(color = subColor, fontSize = 10.sp)
                                             )
                                         }
                                     }
@@ -369,12 +369,12 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         ) {
                                             Text(
                                                 epochTimeLabel(day.epoch, "EEE"),
-                                                style = TextStyle(color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                style = TextStyle(color = contentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             )
-                                            Text(dEmoji, style = TextStyle(color = contentColor, fontSize = 16.sp))
+                                            Text(dEmoji, style = TextStyle(color = contentColor, fontSize = 14.sp))
                                             Text(
                                                 "${day.tempHigh?.roundToInt() ?: "—"}°/${day.tempLow?.roundToInt() ?: "—"}°",
-                                                style = TextStyle(color = subColor, fontSize = 12.sp)
+                                                style = TextStyle(color = subColor, fontSize = 11.sp)
                                             )
                                         }
                                     }
