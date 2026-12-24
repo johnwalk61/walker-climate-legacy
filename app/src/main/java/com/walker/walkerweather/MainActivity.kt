@@ -2869,10 +2869,15 @@ class ConfigureWidgetActivity : ComponentActivity() {
                 }
                 val providerClass = AppWidgetManager.getInstance(this@ConfigureWidgetActivity)
                     .getAppWidgetInfo(appWidgetId)?.provider?.className
-                val widget: androidx.glance.appwidget.GlanceAppWidget = runCatching {
-                    Class.forName(providerClass ?: "").getDeclaredConstructor().newInstance()
-                        as androidx.glance.appwidget.GlanceAppWidget
-                }.getOrDefault(com.walker.walkerweather.widget.WalkerWeatherWidget())
+                val widget: androidx.glance.appwidget.GlanceAppWidget = when {
+                    providerClass?.contains("Lockscreen") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherLockscreenWidget()
+                    providerClass?.contains("Hourly") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherHourlyWidget()
+                    providerClass?.contains("Daily") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherDailyWidget()
+                    else -> com.walker.walkerweather.widget.WalkerWeatherWidget()
+                }
                 widget.update(this@ConfigureWidgetActivity, glanceId)
             }
             setResult(
