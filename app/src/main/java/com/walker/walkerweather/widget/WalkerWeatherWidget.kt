@@ -194,7 +194,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         // Like Overcast: the forecast strip gets a share of the height
                         // once the widget is tall enough; temperature takes the rest.
                         val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
-                        val forecastHeight = if (showStrip) (widgetSize.height * 0.40f).coerceIn(64.dp, 120.dp) else 0.dp
+                        val forecastHeight = if (showStrip) (widgetSize.height * 0.44f).coerceIn(76.dp, 140.dp) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
                         val labelsReserve = 40.dp
                         val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - forecastGap).coerceAtLeast(36.dp)
@@ -400,18 +400,18 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                             modifier = GlanceModifier.defaultWeight(),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Text(hEmoji, style = TextStyle(color = contentColor, fontSize = 13.sp))
+                                            Text(hEmoji, style = TextStyle(color = contentColor, fontSize = 18.sp))
                                             Text(
                                                 "${hour.temperature?.roundToInt() ?: "—"}°",
-                                                style = TextStyle(color = contentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                             )
                                             hour.precipProbability?.let { p ->
                                                 val pct = (if (p <= 1.0) p * 100 else p).roundToInt()
-                                                Text("💧$pct%", style = TextStyle(color = subColor, fontSize = 9.sp))
+                                                Text("💧$pct%", style = TextStyle(color = subColor, fontSize = 11.sp))
                                             }
                                             Text(
                                                 epochTimeLabel(hour.epoch, "h a"),
-                                                style = TextStyle(color = subColor, fontSize = 10.sp)
+                                                style = TextStyle(color = subColor, fontSize = 12.sp)
                                             )
                                         }
                                     }
@@ -437,12 +437,12 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         ) {
                                             Text(
                                                 epochTimeLabel(day.epoch, "EEE"),
-                                                style = TextStyle(color = contentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                             )
-                                            Text(dEmoji, style = TextStyle(color = contentColor, fontSize = 14.sp))
+                                            Text(dEmoji, style = TextStyle(color = contentColor, fontSize = 18.sp))
                                             Text(
                                                 "${day.tempHigh?.roundToInt() ?: "—"}°/${day.tempLow?.roundToInt() ?: "—"}°",
-                                                style = TextStyle(color = subColor, fontSize = 11.sp)
+                                                style = TextStyle(color = subColor, fontSize = 13.sp)
                                             )
                                         }
                                     }
