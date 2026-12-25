@@ -165,6 +165,8 @@ class MainActivity : ComponentActivity() {
                 .putBoolean("honor_dnd_migrated_v126", true)
                 .apply()
         }
+        // Re-establish the wide-widget clock ticker if a wide main widget is placed.
+        com.walker.walkerweather.widget.WidgetTimeScheduler.scheduleIfWide(this)
         val preferences = getSharedPreferences("walker_weather_preferences", MODE_PRIVATE)
         setContent {
             val systemDark = isSystemInDarkTheme()

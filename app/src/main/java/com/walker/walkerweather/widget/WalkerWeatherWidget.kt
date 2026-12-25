@@ -886,6 +886,16 @@ class WalkerWeatherDailyWidgetReceiver : GlanceAppWidgetReceiver() {
 
 class WalkerWeatherWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = WalkerWeatherWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        WidgetTimeScheduler.scheduleIfWide(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetTimeScheduler.cancel(context)
+    }
 }
 
 private var cachedTallTypeface: Typeface? = null
