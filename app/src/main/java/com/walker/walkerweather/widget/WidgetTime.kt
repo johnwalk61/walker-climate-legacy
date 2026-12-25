@@ -88,6 +88,7 @@ class WidgetTimeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             WidgetTimeScheduler.scheduleIfWide(context)
+            com.walker.walkerweather.FlipAnnounceService.update(context)
             return
         }
         val appContext = context.applicationContext

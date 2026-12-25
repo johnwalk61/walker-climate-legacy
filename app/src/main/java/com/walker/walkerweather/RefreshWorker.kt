@@ -59,6 +59,13 @@ object AutoRefresh {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("speak_enabled", enabled).apply()
     }
 
+    fun flipAnnounceEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("flip_announce_enabled", false)
+
+    fun setFlipAnnounceEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("flip_announce_enabled", enabled).apply()
+    }
+
     fun honorDndEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("honor_dnd", true)
 

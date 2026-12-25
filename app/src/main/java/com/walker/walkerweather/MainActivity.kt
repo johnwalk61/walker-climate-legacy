@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
         }
         // Re-establish the wide-widget clock ticker if a wide main widget is placed.
         com.walker.walkerweather.widget.WidgetTimeScheduler.scheduleIfWide(this)
+        // Re-start the flip-to-Shhh announcer listener when enabled.
+        FlipAnnounceService.update(this)
         val preferences = getSharedPreferences("walker_weather_preferences", MODE_PRIVATE)
         val displayPrefs = getSharedPreferences("walker_weather_prefs", MODE_PRIVATE)
         setContent {
@@ -253,6 +255,7 @@ fun App(
     var intervalInput by remember { mutableIntStateOf(30) }
     var notifOn by remember { mutableStateOf(false) }
     var speakOn by remember { mutableStateOf(false) }
+    var flipAnnounceOn by remember { mutableStateOf(false) }
     var honorDndOn by remember { mutableStateOf(false) }
     var iconStyle by remember {
         mutableStateOf(
@@ -434,6 +437,7 @@ fun App(
         intervalInput = AutoRefresh.intervalMinutes(appContext)
         notifOn = AutoRefresh.notificationsEnabled(appContext)
         speakOn = AutoRefresh.speakEnabled(appContext)
+        flipAnnounceOn = AutoRefresh.flipAnnounceEnabled(appContext)
         honorDndOn = Speaker.honorDndEnabled(appContext)
         widgetBgInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
             .getString("widget_background", "theme") ?: "theme"
@@ -1926,6 +1930,7 @@ fun App(
                         )
                     }
                     SettingsSwitchRow("Speak alerts aloud", "Announce new alerts with the device voice", speakOn) { speakOn = it }
+                    SettingsSwitchRow("Announce going dark", "Speak “Going dark.” a few seconds after Flip to Shhh turns DND on (needs Speak alerts aloud)", flipAnnounceOn) { flipAnnounceOn = it }
                     SettingsSwitchRow("Respect Do Not Disturb", "Voice announcements only speak while DND is off", honorDndOn) { honorDndOn = it }
                     SettingsSwitchRow("Morning day preview", "Daily summary at the chosen time (needs auto-refresh on)", dayPreviewOn) { dayPreviewOn = it }
                     if (dayPreviewOn) {
@@ -2193,6 +2198,8 @@ fun App(
                             AutoRefresh.setInterval(appContext, intervalInput)
                             AutoRefresh.setNotificationsEnabled(appContext, notifOn)
                             AutoRefresh.setSpeakEnabled(appContext, speakOn)
+                            AutoRefresh.setFlipAnnounceEnabled(appContext, flipAnnounceOn)
+                            FlipAnnounceService.update(appContext)
                             AutoRefresh.setHonorDndEnabled(appContext, honorDndOn)
                             AutoRefresh.setFollowLocation(appContext, followOn)
                             AutoRefresh.setDayPreviewEnabled(appContext, dayPreviewOn)
