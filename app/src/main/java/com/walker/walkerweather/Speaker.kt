@@ -2,6 +2,10 @@ package com.walker.walkerweather
 
 import android.app.NotificationManager
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -13,7 +17,8 @@ import kotlin.coroutines.resume
 /** Speaks [text] with the system TTS voice, suspending until the utterance
  *  finishes (or fails/times out). Fails silently if no voice is available.
  *  Unless [userInitiated], speech is suppressed while Do Not Disturb is on
- *  when the Respect Do Not Disturb preference is enabled. */
+ *  or the phone is face down, when the Respect Do Not Disturb preference
+ *  is enabled. */
 object Speaker {
     fun isDndOn(context: Context): Boolean {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
@@ -26,9 +31,29 @@ object Speaker {
     fun honorDndEnabled(context: Context): Boolean =
         context.getSharedPreferences(AutoRefresh.PREFS, Context.MODE_PRIVATE).getBoolean("honor_dnd", true)
 
+    /** True when the device is lying face down (gravity along -Z, sampled
+     *  briefly via the accelerometer). Fails open (false) on timeout. */
+    suspend fun isFaceDown(context: Context): Boolean {
+        val sm = context.getSystemService(SensorManager::class.java) ?: return false
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return false
+        return withTimeoutOrNull(900) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        sm.unregisterListener(this)
+                        if (cont.isActive) cont.resume(event.values[2] < -6.5f)
+                    }
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_NORMAL)
+                cont.invokeOnCancellation { sm.unregisterListener(listener) }
+            }
+        } ?: false
+    }
+
     suspend fun speak(context: Context, text: String, userInitiated: Boolean = false) {
         if (text.isBlank()) return
-        if (!userInitiated && honorDndEnabled(context) && isDndOn(context)) return
+        if (!userInitiated && honorDndEnabled(context) && (isDndOn(context) || isFaceDown(context))) return
         withTimeoutOrNull(25_000) {
             suspendCancellableCoroutine<Unit> { cont ->
                 var tts: TextToSpeech? = null
