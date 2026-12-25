@@ -48,13 +48,27 @@ object WidgetTimeScheduler {
             cancel(appContext)
             return
         }
+        scheduleNext(appContext)
+    }
+
+    /**
+     * Schedule the next tick aligned to just after the next minute boundary.
+     * A self-rescheduling chain (rather than setInexactRepeating, whose
+     * batches drift minutes behind) keeps the widget clock within a minute
+     * of the phone clock; each tick re-anchors to the coming boundary.
+     */
+    fun scheduleNext(context: Context) {
+        val appContext = context.applicationContext
         val am = appContext.getSystemService(AlarmManager::class.java) ?: return
-        am.setInexactRepeating(
-            AlarmManager.RTC_WAKEUP,
-            System.currentTimeMillis() + 60_000L,
-            60_000L,
-            pendingIntent(appContext)
-        )
+        val now = System.currentTimeMillis()
+        val trigger = now - (now % 60_000L) + 60_000L + 250L
+        try {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pendingIntent(appContext))
+        } catch (e: SecurityException) {
+            // Exact-alarm permission not granted: one-shot inexact fallback,
+            // re-anchored at the next minute by the receiver.
+            am.set(AlarmManager.RTC_WAKEUP, trigger, pendingIntent(appContext))
+        }
     }
 
     fun cancel(context: Context) {
@@ -85,6 +99,9 @@ class WidgetTimeReceiver : BroadcastReceiver() {
                     runCatching { widget.update(appContext, manager.getGlanceIdBy(widgetId)) }
                 }
             } finally {
+                // Chain the next minute-boundary tick (stops while no wide
+                // main widget is placed).
+                WidgetTimeScheduler.scheduleIfWide(appContext)
                 pending.finish()
             }
         }
