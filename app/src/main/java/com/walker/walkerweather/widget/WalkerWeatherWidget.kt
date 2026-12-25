@@ -194,7 +194,9 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         // Like Overcast: the forecast strip gets a share of the height
                         // once the widget is tall enough; temperature takes the rest.
                         val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
-                        val forecastHeight = if (showStrip) (widgetSize.height * 0.44f).coerceIn(76.dp, 140.dp) else 0.dp
+                        val desiredStripHeight = (widgetSize.height * 0.48f).coerceIn(76.dp, 150.dp)
+                        val maxStripHeight = (widgetSize.height - 106.dp).coerceAtLeast(48.dp)
+                        val forecastHeight = if (showStrip) desiredStripHeight.coerceAtMost(maxStripHeight) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
                         val labelsReserve = 40.dp
                         val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - forecastGap).coerceAtLeast(36.dp)
@@ -374,7 +376,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         )
                                     }.getOrNull()
                                 }
-                                if (!isWide && sparkBitmap != null && sparkValues.size >= 2) {
+                                if (!isWide && forecastHeight >= 88.dp && sparkBitmap != null && sparkValues.size >= 2) {
                                     Image(
                                         provider = ImageProvider(sparkBitmap),
                                         contentDescription = null,
@@ -383,7 +385,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
                                 Row(
-                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (!isWide && sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(40.dp))
+                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (!isWide && forecastHeight >= 88.dp && sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(40.dp))
                                         .clickable(
                                             androidx.glance.appwidget.action.actionStartActivity(
                                                 Intent(context, MainActivity::class.java).apply {
@@ -436,7 +438,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
                                             Text(
-                                                epochTimeLabel(day.epoch, "EEE"),
+                                                epochTimeLabel(day.epoch, "EEE d"),
                                                 style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                             )
                                             Text(dEmoji, style = TextStyle(color = contentColor, fontSize = 18.sp))
