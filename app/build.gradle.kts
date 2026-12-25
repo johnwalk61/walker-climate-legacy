@@ -19,8 +19,8 @@ android {
         applicationId = "com.walker.walkerclimate"
         minSdk = 31
         targetSdk = 37
-        versionCode = 36
-        versionName = "1.34"
+        versionCode = 37
+        versionName = "1.35"
     }
 
     signingConfigs {
@@ -76,5 +76,6 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.glance:glance-material3:1.2.0")
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

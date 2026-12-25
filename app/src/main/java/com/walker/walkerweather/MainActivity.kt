@@ -307,6 +307,10 @@ fun App(
     var askAnswer by remember { mutableStateOf<String?>(null) }
     var askLoading by remember { mutableStateOf(false) }
     var geminiKeyInput by remember { mutableStateOf("") }
+    var aiProviderInput by remember { mutableStateOf("off") }
+    var aiModelInput by remember { mutableStateOf("") }
+    var aiBaseUrlInput by remember { mutableStateOf("") }
+    var aiOnDeviceOk by remember { mutableStateOf<Boolean?>(null) }
     var omModelInput by remember { mutableStateOf("") }
     var iconPackInput by remember { mutableStateOf(false) }
     var iconPackStatus by remember { mutableStateOf("") }
@@ -398,7 +402,10 @@ fun App(
     fun openSettings() {
         apiKeyInput = repository.apiKey()
         owmKeyInput = repository.owmKey()
-        geminiKeyInput = repository.geminiKey()
+        geminiKeyInput = repository.aiKey()
+        aiProviderInput = repository.aiProvider()
+        aiModelInput = repository.aiModel()
+        aiBaseUrlInput = repository.aiBaseUrl()
         omModelInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
             .getString("openmeteo_model", "") ?: ""
         iconPackInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
@@ -720,7 +727,7 @@ fun App(
                                 enabled = state.data != null,
                                 onClick = { topBarMenuOpen = false; showSkyView = true }
                             )
-                            if (repository.geminiKey().isNotBlank()) {
+                            if (repository.aiUsable()) {
                                 DropdownMenuItem(
                                     text = { Text("✨ Ask") },
                                     onClick = { topBarMenuOpen = false; showAskDialog = true }
@@ -1013,7 +1020,7 @@ fun App(
 
                     DaySummaryCard(data, state.aqi, tempUnit)
 
-                    AiAdviceCard(data, repository.geminiKey(), tempUnit)
+                    AiAdviceCard(data, repository.aiConfig(), tempUnit)
 
                     // Rain starting soon (mirrors Walker Info): first upcoming hour at >=50% precip chance.
                     val rainSoon = data.hourly.drop(1).firstOrNull { entry ->
@@ -1405,7 +1412,7 @@ fun App(
                     if (askLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     askAnswer?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     Text(
-                        "Answered by Gemini using a compact summary of the current forecast.",
+                        "Answered by your chosen AI provider using a compact summary of the current forecast.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1420,7 +1427,7 @@ fun App(
                             askLoading = true
                             scope.launch {
                                 askAnswer = AiWeather.ask(
-                                    repository.geminiKey(),
+                                    repository.aiConfig(),
                                     "You are a helpful weather assistant. Here is the current forecast summary: " +
                                         AiWeather.contextSummary(wd) +
                                         "\n\nQuestion: ${askQuestion.trim()}"
@@ -1623,19 +1630,66 @@ fun App(
                         )
                     }
                     Text("AI advice (optional)", style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(
-                        geminiKeyInput, { geminiKeyInput = it },
-                        label = { Text("Gemini API key") },
-                        placeholder = { Text("For AI advice & Ask (optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Text(
-                        "Enables the AI advice card and ✨ Ask button. A compact summary of the current forecast is sent to Google's Gemini API. Stored only on this device (encrypted).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    LaunchedEffect(aiProviderInput) {
+                        if (aiProviderInput == "ondevice") {
+                            aiOnDeviceOk = OnDeviceAi.isSupported()
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("off", "ondevice", "gemini", "openrouter", "openai", "custom").forEach { value ->
+                            FilterChip(selected = aiProviderInput == value,
+                                onClick = { aiProviderInput = value },
+                                label = { Text(AiWeather.displayName(value)) })
+                        }
+                    }
+                    when (aiProviderInput) {
+                        "off" -> Text(
+                            "AI advice and ✨ Ask are off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        "ondevice" -> Text(
+                            "Gemini Nano runs entirely on this device — no API key, and prompts never leave the phone. The model may download on first use." +
+                                when (aiOnDeviceOk) {
+                                    true -> " ✓ Available on this device."
+                                    false -> " ✗ Not available on this device (needs an AICore-capable phone). Ask will report it can't answer."
+                                    null -> " Checking availability…"
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        else -> {
+                            OutlinedTextField(
+                                geminiKeyInput, { geminiKeyInput = it },
+                                label = { Text("${AiWeather.displayName(aiProviderInput)} API key") },
+                                placeholder = { Text("For AI advice & Ask (optional)") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                aiModelInput, { aiModelInput = it },
+                                label = { Text("Model (blank = default)") },
+                                placeholder = { Text(AiWeather.defaultModel(aiProviderInput).ifBlank { "e.g. gpt-4o-mini" }) },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            if (aiProviderInput in setOf("openai", "openrouter", "custom")) {
+                                OutlinedTextField(
+                                    aiBaseUrlInput, { aiBaseUrlInput = it },
+                                    label = { Text("Base URL (blank = default)") },
+                                    placeholder = { Text(AiWeather.defaultBaseUrl(aiProviderInput).ifBlank { "https://your-endpoint/v1" }) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true
+                                )
+                            }
+                            Text(
+                                "Enables the AI advice card and ✨ Ask button. A compact summary of the current forecast is sent to the chosen provider. Stored only on this device (encrypted).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             latInput, { latInput = it; pendingPlaceName = "" },
@@ -1977,7 +2031,8 @@ fun App(
                         lat == null || lat !in -90.0..90.0 -> settingsError = "Latitude must be between -90 and 90."
                         lon == null || lon !in -180.0..180.0 -> settingsError = "Longitude must be between -180 and 180."
                         else -> {
-                            repository.saveSettings(apiKeyInput, latInput, lonInput, unitsInput, providerInput, owmKeyInput, geminiKeyInput, providerKeyInput)
+                            repository.saveSettings(apiKeyInput, latInput, lonInput, unitsInput, providerInput, owmKeyInput, null, providerKeyInput,
+                                aiProvider = aiProviderInput, aiApiKey = geminiKeyInput, aiModel = aiModelInput, aiBaseUrl = aiBaseUrlInput)
                             appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit()
                                 .putString("openmeteo_model", omModelInput)
                                 .putBoolean("icon_pack_enabled", iconPackInput)
@@ -2515,10 +2570,10 @@ private fun DaySummaryCard(data: WeatherData, aqi: AirQuality?, tempUnit: String
     }
 }
 
-/** AI daily advice (Gemini, cached per hour) — hidden without an API key. */
+/** AI daily advice (cached per hour) — hidden when no AI provider is usable. */
 @Composable
-private fun AiAdviceCard(data: WeatherData, apiKey: String, tempUnit: String) {
-    if (apiKey.isBlank()) return
+private fun AiAdviceCard(data: WeatherData, config: AiWeather.Config, tempUnit: String) {
+    if (!AiWeather.isUsable(config)) return
     val context = LocalContext.current
     var advice by remember(data) { mutableStateOf<String?>(null) }
     var failed by remember(data) { mutableStateOf(false) }
@@ -2531,7 +2586,7 @@ private fun AiAdviceCard(data: WeatherData, apiKey: String, tempUnit: String) {
             return@LaunchedEffect
         }
         val txt = AiWeather.ask(
-            apiKey,
+            config,
             "You are a weather assistant. In 2-3 short friendly sentences, give practical " +
                 "advice for today (clothing, timing, rain, UV, wind). Weather: " +
                 AiWeather.contextSummary(data)
@@ -2549,7 +2604,7 @@ private fun AiAdviceCard(data: WeatherData, apiKey: String, tempUnit: String) {
             Text("✨ AI advice", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(resolved, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Generated by Gemini from current weather data",
+                "Generated by ${AiWeather.displayName(config.provider)} from current weather data",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

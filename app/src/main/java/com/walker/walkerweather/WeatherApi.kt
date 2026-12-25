@@ -1061,7 +1061,24 @@ class WeatherRepository(context: Context) {
         "openweather" -> owmKey()
         else -> securePrefs.getString("provider_key_$provider", "") ?: ""
     }
-    fun geminiKey(): String = securePrefs.getString("gemini_key", "") ?: ""
+    /** Generic AI key slot; falls back to the legacy Gemini key. */
+    fun aiKey(): String {
+        val k = securePrefs.getString("ai_api_key", "") ?: ""
+        return if (k.isNotBlank()) k else securePrefs.getString("gemini_key", "") ?: ""
+    }
+
+    fun geminiKey(): String = aiKey()
+
+    fun aiProvider(): String =
+        (securePrefs.getString("ai_provider", "") ?: "").takeIf { it.isNotBlank() }
+            ?: if (aiKey().isNotBlank()) "gemini" else "off"
+
+    fun aiModel(): String = securePrefs.getString("ai_model", "") ?: ""
+    fun aiBaseUrl(): String = securePrefs.getString("ai_base_url", "") ?: ""
+
+    fun aiConfig(): AiWeather.Config = AiWeather.Config(aiProvider(), aiKey(), aiModel(), aiBaseUrl())
+
+    fun aiUsable(): Boolean = AiWeather.isUsable(aiConfig())
     fun latitude(): String = securePrefs.getString("latitude", "") ?: ""
     fun longitude(): String = securePrefs.getString("longitude", "") ?: ""
     fun units(): String = securePrefs.getString("units", "si") ?: "si"
@@ -1075,7 +1092,7 @@ class WeatherRepository(context: Context) {
         else -> provider()
     }
 
-    fun saveSettings(apiKey: String, latitude: String, longitude: String, units: String, provider: String = provider(), owmKey: String? = null, geminiKey: String? = null, providerKey: String? = null) {
+    fun saveSettings(apiKey: String, latitude: String, longitude: String, units: String, provider: String = provider(), owmKey: String? = null, geminiKey: String? = null, providerKey: String? = null, aiProvider: String? = null, aiApiKey: String? = null, aiModel: String? = null, aiBaseUrl: String? = null) {
         securePrefs.edit()
             .putString("api_key", apiKey.trim())
             .putString("latitude", latitude.trim())
@@ -1091,6 +1108,17 @@ class WeatherRepository(context: Context) {
         }
         if (providerKey != null) {
             securePrefs.edit().putString("provider_key_$provider", providerKey.trim()).apply()
+        }
+        if (aiProvider != null || aiApiKey != null || aiModel != null || aiBaseUrl != null) {
+            val editor = securePrefs.edit()
+            if (aiProvider != null) editor.putString("ai_provider", aiProvider)
+            if (aiApiKey != null) {
+                editor.putString("ai_api_key", aiApiKey.trim())
+                editor.putString("gemini_key", aiApiKey.trim())
+            }
+            if (aiModel != null) editor.putString("ai_model", aiModel.trim())
+            if (aiBaseUrl != null) editor.putString("ai_base_url", aiBaseUrl.trim())
+            editor.apply()
         }
     }
 

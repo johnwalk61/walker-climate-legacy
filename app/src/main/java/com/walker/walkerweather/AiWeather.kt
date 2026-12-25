@@ -7,13 +7,65 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Optional Gemini-powered weather advice/ask (Sameera-Overcast-style AI card).
- *  Only active when the user saves a Gemini API key in Settings; prompts send
- *  a compact weather summary to Google's Gemini API. */
+/** AI weather advice/ask over a selectable provider (Sameera-Overcast-style):
+ *  off, on-device Gemini Nano (ML Kit, no key/leaves-device), Gemini
+ *  (AI Studio), OpenRouter, OpenAI, or a custom OpenAI-compatible endpoint
+ *  (base URL + model + optional key). Prompts send a compact forecast
+ *  summary only. */
 object AiWeather {
 
-    suspend fun ask(apiKey: String, prompt: String): String? = withContext(Dispatchers.IO) {
+    data class Config(
+        val provider: String,
+        val apiKey: String = "",
+        val model: String = "",
+        val baseUrl: String = ""
+    )
+
+    fun defaultModel(provider: String): String = when (provider) {
+        "gemini" -> "gemini-2.0-flash"
+        "openai" -> "gpt-4o-mini"
+        "openrouter" -> "google/gemini-2.5-flash-lite"
+        else -> ""
+    }
+
+    fun defaultBaseUrl(provider: String): String = when (provider) {
+        "openai" -> "https://api.openai.com/v1"
+        "openrouter" -> "https://openrouter.ai/api/v1"
+        else -> ""
+    }
+
+    fun displayName(provider: String): String = when (provider) {
+        "ondevice" -> "On-device (Gemini Nano)"
+        "gemini" -> "Gemini (AI Studio)"
+        "openai" -> "OpenAI"
+        "openrouter" -> "OpenRouter"
+        "custom" -> "Custom (OpenAI-compatible)"
+        else -> "Off"
+    }
+
+    fun isUsable(cfg: Config): Boolean = when (cfg.provider) {
+        "off" -> false
+        "ondevice" -> true
+        "custom" -> cfg.baseUrl.isNotBlank()
+        else -> cfg.apiKey.isNotBlank()
+    }
+
+    suspend fun ask(cfg: Config, prompt: String): String? {
+        if (!isUsable(cfg)) return null
+        return when (cfg.provider) {
+            "ondevice" -> OnDeviceAi.generate(prompt)
+            "gemini" -> askGemini(cfg, prompt)
+            else -> askOpenAiCompatible(cfg, prompt)
+        }
+    }
+
+    /** Legacy Gemini-only entry point (kept for compatibility). */
+    suspend fun ask(apiKey: String, prompt: String): String? =
+        ask(Config("gemini", apiKey), prompt)
+
+    private suspend fun askGemini(cfg: Config, prompt: String): String? = withContext(Dispatchers.IO) {
         runCatching {
+            val model = cfg.model.ifBlank { defaultModel("gemini") }
             val body = JSONObject().apply {
                 put("contents", JSONArray().apply {
                     put(JSONObject().apply {
@@ -22,23 +74,59 @@ object AiWeather {
                         })
                     })
                 })
-                put("generationConfig", JSONObject().apply { put("maxOutputTokens", 260) })
+                put("generationConfig", JSONObject().apply {
+                    put("maxOutputTokens", 260)
+                    put("temperature", 0.6)
+                })
             }
-            val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent")
+            val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                setRequestProperty("x-goog-api-key", apiKey)
-                setRequestProperty("Content-Type", "application/json")
-                doOutput = true
                 connectTimeout = 15_000
                 readTimeout = 25_000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", cfg.apiKey)
             }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(text)
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             root.optJSONArray("candidates")?.optJSONObject(0)
                 ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
-                ?.optString("text")?.takeIf { it.isNotBlank() }
+                ?.optString("text")?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private suspend fun askOpenAiCompatible(cfg: Config, prompt: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = cfg.baseUrl.ifBlank { defaultBaseUrl(cfg.provider) }.trimEnd('/')
+            if (base.isBlank()) return@runCatching null
+            val model = cfg.model.ifBlank { defaultModel(cfg.provider) }
+            if (model.isBlank()) return@runCatching null
+            val body = JSONObject().apply {
+                put("model", model)
+                put("max_tokens", 260)
+                put("temperature", 0.6)
+                put("messages", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", prompt)
+                    })
+                })
+            }
+            val conn = (URL("$base/chat/completions")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 25_000
+                setRequestProperty("Content-Type", "application/json")
+                if (cfg.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
+            }
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val choice = root.optJSONArray("choices")?.optJSONObject(0)
+            choice?.optJSONObject("message")?.optString("content")?.trim()?.takeIf { it.isNotBlank() }
+                ?: choice?.optString("text")?.trim()?.takeIf { it.isNotBlank() }
         }.getOrNull()
     }
 
