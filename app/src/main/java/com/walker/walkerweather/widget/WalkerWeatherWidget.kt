@@ -194,7 +194,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         // Like Overcast: the forecast strip gets a share of the height
                         // once the widget is tall enough; temperature takes the rest.
                         val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
-                        val desiredStripHeight = (widgetSize.height * 0.48f).coerceIn(76.dp, 150.dp)
+                        val desiredStripHeight = (widgetSize.height * 0.48f).coerceIn(76.dp, 92.dp)
                         val maxStripHeight = (widgetSize.height - 106.dp).coerceAtLeast(48.dp)
                         val forecastHeight = if (showStrip) desiredStripHeight.coerceAtMost(maxStripHeight) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
