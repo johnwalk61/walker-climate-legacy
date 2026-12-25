@@ -26,6 +26,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.geometry.Size
@@ -38,6 +43,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -240,6 +246,24 @@ fun App(
         )
     }
     var flatInput by remember { mutableStateOf(false) }
+    var sectionOrder by remember { mutableStateOf(loadSectionOrder(appContext)) }
+    var sectionVisible by remember { mutableStateOf(loadSectionVisibility(appContext)) }
+    var sectionOrderInput by remember { mutableStateOf(sectionOrder) }
+    var sectionVisibleInput by remember { mutableStateOf(sectionVisible) }
+    var screensaverOn by remember {
+        mutableStateOf(appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).getBoolean("screensaver_enabled", false))
+    }
+    var saverInput by remember { mutableStateOf(false) }
+    var showScreensaver by remember { mutableStateOf(false) }
+    var showSkyView by remember { mutableStateOf(false) }
+    var showAskDialog by remember { mutableStateOf(false) }
+    var askQuestion by remember { mutableStateOf("") }
+    var askAnswer by remember { mutableStateOf<String?>(null) }
+    var askLoading by remember { mutableStateOf(false) }
+    var geminiKeyInput by remember { mutableStateOf("") }
+    var omModelInput by remember { mutableStateOf("") }
+    var iconPackInput by remember { mutableStateOf(false) }
+    var iconPackStatus by remember { mutableStateOf("") }
     var windUnitOverride by remember {
         mutableStateOf(appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).getString("wind_unit_override", "") ?: "")
     }
@@ -295,6 +319,27 @@ fun App(
         }
     }
 
+    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = SettingsBackup.exportTo(appContext, uri)
+                Toast.makeText(appContext, if (ok) "Settings backed up" else "Backup failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val iconPackLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val count = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { installIconPack(appContext, uri) }.getOrDefault(0)
+                }
+                iconPackStatus = if (count > 0) "Icon pack installed: $count icons" else "No usable icons found in that zip"
+                iconPackInput = count > 0
+                Toast.makeText(appContext, iconPackStatus, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun switchPlace(place: SavedPlace) {
         val lat = "%.5f".format(Locale.ROOT, place.latitude)
         val lon = "%.5f".format(Locale.ROOT, place.longitude)
@@ -307,6 +352,11 @@ fun App(
     fun openSettings() {
         apiKeyInput = repository.apiKey()
         owmKeyInput = repository.owmKey()
+        geminiKeyInput = repository.geminiKey()
+        omModelInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getString("openmeteo_model", "") ?: ""
+        iconPackInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getBoolean("icon_pack_enabled", false)
         latInput = repository.latitude()
         lonInput = repository.longitude()
         unitsInput = repository.units()
@@ -327,6 +377,9 @@ fun App(
         alertMinSevInput = AutoRefresh.alertMinSeverity(appContext)
         persistentOn = AutoRefresh.persistentEnabled(appContext)
         flatInput = flatLayoutOn
+        sectionOrderInput = sectionOrder
+        sectionVisibleInput = sectionVisible
+        saverInput = screensaverOn
         windUnitInput = windUnitOverride
         pressureUnitInput = pressureUnitOverride
         precipUnitInput = precipUnitOverride
@@ -335,6 +388,20 @@ fun App(
         placeSearchInput = ""
         placeResults = emptyList()
         settingsOpen = true
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = SettingsBackup.importFrom(appContext, uri)
+                Toast.makeText(
+                    appContext,
+                    if (ok) "Settings restored — review, then Save" else "Restore failed: not a Walker Climate backup",
+                    Toast.LENGTH_LONG
+                ).show()
+                if (ok) openSettings()
+            }
+        }
     }
 
     fun useDeviceLocation() {
@@ -399,6 +466,45 @@ fun App(
         }
         activity?.lifecycle?.addObserver(observer)
         onDispose { activity?.lifecycle?.removeObserver(observer) }
+    }
+
+    // Shake to refresh.
+    DisposableEffect(Unit) {
+        val sm = appContext.getSystemService(android.hardware.SensorManager::class.java)
+        val accel = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        var lastShakeMs = 0L
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                val (x, y, z) = event.values
+                val mag = kotlin.math.sqrt((x * x + y * y + z * z).toDouble())
+                val now = System.currentTimeMillis()
+                if (mag > 25.0 && now - lastShakeMs > 2000) {
+                    lastShakeMs = now
+                    scope.launch { repository.refresh() }
+                }
+            }
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        }
+        if (sm != null && accel != null) {
+            sm.registerListener(listener, accel, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        }
+        onDispose { sm?.unregisterListener(listener) }
+    }
+
+    // Screensaver when power connects (if enabled in Settings).
+    DisposableEffect(Unit) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_POWER_CONNECTED && screensaverOn) {
+                    showScreensaver = true
+                }
+            }
+        }
+        val filter = android.content.IntentFilter(Intent.ACTION_POWER_CONNECTED)
+        androidx.core.content.ContextCompat.registerReceiver(
+            appContext, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose { runCatching { appContext.unregisterReceiver(receiver) } }
     }
 
     // Re-check for app updates on resume (throttled to hourly); also repaint
@@ -511,6 +617,10 @@ fun App(
             TopAppBar(
                 title = { Text("Walker Climate") },
                 actions = {
+                    TextButton(enabled = state.data != null, onClick = { showSkyView = true }) { Text("🌌 Sky") }
+                    if (repository.geminiKey().isNotBlank()) {
+                        TextButton(onClick = { showAskDialog = true }) { Text("✨ Ask") }
+                    }
                     TextButton(enabled = state.data != null, onClick = { shareWeather() }) { Text("↗ Share") }
                     TextButton(
                         enabled = !state.loading && !(repository.effectiveProvider() == "pirate" && repository.apiKey().isBlank()),
@@ -526,10 +636,16 @@ fun App(
         Box(Modifier.padding(padding).fillMaxSize()) {
             Box(
                 Modifier.matchParentSize()
-                    .blur(radius = (collapseProgress * 18f).dp)
+                    .progressiveBlur((collapseProgress * 18f).dp)
                     .background(conditionGradient(state.data?.currently?.get("icon") ?: "", darkTheme))
             ) {
-                WeatherEffectLayer(icon = state.data?.currently?.get("icon") ?: "", modifier = Modifier.matchParentSize())
+                WeatherEffectLayer(
+                    icon = state.data?.currently?.get("icon") ?: "",
+                    modifier = Modifier.matchParentSize(),
+                    hot = state.data?.currently?.get("temperature")?.toDoubleOrNull()?.let { t ->
+                        if (repository.units() == "us") t >= 82 else t >= 28
+                    } ?: false
+                )
             }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
             isRefreshing = state.loading,
@@ -639,7 +755,13 @@ fun App(
                     // Current conditions
                     Card(Modifier.fillMaxWidth()) {
                         Box {
-                            WeatherEffectLayer(icon = data.currently["icon"] ?: "", modifier = Modifier.matchParentSize())
+                            WeatherEffectLayer(
+                                icon = data.currently["icon"] ?: "",
+                                modifier = Modifier.matchParentSize(),
+                                hot = data.currently["temperature"]?.toDoubleOrNull()?.let { t ->
+                                    if (tempUnit == "°F") t >= 82 else t >= 28
+                                } ?: false
+                            )
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("NOW", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             val (emoji, conditionLabel) = conditionDisplay(data.currently["icon"] ?: "")
@@ -762,6 +884,8 @@ fun App(
 
                     DaySummaryCard(data, state.aqi, tempUnit)
 
+                    AiAdviceCard(data, repository.geminiKey(), tempUnit)
+
                     // Rain starting soon (mirrors Walker Info): first upcoming hour at >=50% precip chance.
                     val rainSoon = data.hourly.drop(1).firstOrNull { entry ->
                         val p = entry.precipProbability?.let { if (it <= 1.0) it else it / 100.0 } ?: 0.0
@@ -812,29 +936,30 @@ fun App(
                         }
                     }
 
-                    state.aqi?.let { AqiCard(it) }
-
-                    state.aqi?.let { PollenCard(it) }
-
-                    state.marine?.let { MarineCard(it, repository.units()) }
-
-                    UnifiedHourlyGraphCard(
-                        data.hourly,
-                        data.minutely,
-                        repository.units(),
-                        repository.effectiveProvider(),
-                        windUnitOverride,
-                        pressureUnitOverride,
-                        chartSelectedIndex
-                    ) { chartSelectedIndex = it }
-
-                    TempHistoryCard(appContext)
-
-                    SunArcCard(data.daily.firstOrNull(), data.latitude, data.longitude, data.hourly)
-
-                    ActivitiesCard(data.hourly, data.daily.firstOrNull(), repository.units())
-
-                    RadarCard(latitude = data.latitude, longitude = data.longitude)
+                    // Movable home sections (Settings → Home sections to reorder/hide).
+                    sectionOrder.filter { sectionVisible[it] == true }.forEach { key ->
+                        when (key) {
+                            "aqi" -> state.aqi?.let { AqiCard(it) }
+                            "pollen" -> state.aqi?.let { PollenCard(it) }
+                            "marine" -> state.marine?.let { MarineCard(it, repository.units()) }
+                            "graph" -> {
+                                UnifiedHourlyGraphCard(
+                                    data.hourly,
+                                    data.minutely,
+                                    repository.units(),
+                                    repository.effectiveProvider(),
+                                    windUnitOverride,
+                                    pressureUnitOverride,
+                                    chartSelectedIndex
+                                ) { chartSelectedIndex = it }
+                                DayDialCard(data.hourly, chartSelectedIndex) { chartSelectedIndex = it }
+                            }
+                            "temphistory" -> TempHistoryCard(appContext)
+                            "sun" -> SunArcCard(data.daily.firstOrNull(), data.latitude, data.longitude, data.hourly)
+                            "activities" -> ActivitiesCard(data.hourly, data.daily.firstOrNull(), repository.units())
+                            "radar" -> RadarCard(latitude = data.latitude, longitude = data.longitude)
+                        }
+                    }
 
                     // Hourly strip
                     Text("Next hours", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(top = 4.dp).onGloballyPositioned { hourlySectionY = it.positionInParent().y.toInt() })
@@ -949,7 +1074,7 @@ fun App(
                     }
 
                     Text(
-                        (when (repository.effectiveProvider()) { "openmeteo" -> "Data: Open-Meteo"; "openweather" -> "Data: OpenWeatherMap"; else -> "Data: Pirate Weather API" }) +
+                        (when (repository.effectiveProvider()) { "openmeteo" -> "Data: Open-Meteo"; "metnorway" -> "Data: MET Norway"; "openweather" -> "Data: OpenWeatherMap"; else -> "Data: Pirate Weather API" }) +
                             (state.fetchedAt?.let { " · updated ${formatClock(it)}" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1129,6 +1254,104 @@ fun App(
         )
     }
 
+    if (showSkyView) {
+        data?.let { wd ->
+            SkyViewScreen(wd, currentPlace.ifBlank { placeLabel }, onClose = { showSkyView = false })
+        }
+    }
+
+    if (showAskDialog) {
+        AlertDialog(
+            onDismissRequest = { showAskDialog = false },
+            title = { Text("✨ Ask about the weather") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        askQuestion, { askQuestion = it },
+                        label = { Text("Ask about today…") },
+                        placeholder = { Text("e.g. Should I take an umbrella at 5 PM?") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (askLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    askAnswer?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    Text(
+                        "Answered by Gemini using a compact summary of the current forecast.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = askQuestion.isNotBlank() && !askLoading,
+                    onClick = {
+                        val wd = data
+                        if (wd != null) {
+                            askLoading = true
+                            scope.launch {
+                                askAnswer = AiWeather.ask(
+                                    repository.geminiKey(),
+                                    "You are a helpful weather assistant. Here is the current forecast summary: " +
+                                        AiWeather.contextSummary(wd) +
+                                        "\n\nQuestion: ${askQuestion.trim()}"
+                                ) ?: "Sorry, I couldn't get an answer just now."
+                                askLoading = false
+                            }
+                        }
+                    }
+                ) { Text("Ask") }
+            },
+            dismissButton = { TextButton(onClick = { showAskDialog = false }) { Text("Close") } }
+        )
+    }
+
+    if (showScreensaver) {
+        var saverTick by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+        LaunchedEffect(showScreensaver) {
+            while (true) {
+                kotlinx.coroutines.delay(20_000)
+                saverTick = System.currentTimeMillis() / 1000
+            }
+        }
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showScreensaver = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black)
+                    .clickable { showScreensaver = false }
+            ) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        epochTime(saverTick, "h:mm"),
+                        fontFamily = TallTempFontFamily,
+                        fontSize = 84.sp,
+                        color = Color.White
+                    )
+                    data?.let { wd ->
+                        val saverTemp = wd.currently["temperature"]?.toDoubleOrNull()
+                        val saverLabel = conditionDisplay(wd.currently["icon"] ?: "").second
+                        Text(
+                            "${saverTemp?.roundToInt() ?: "—"}° · $saverLabel",
+                            fontSize = 28.sp,
+                            color = Color.White
+                        )
+                        Text(
+                            epochTime(saverTick, "EEEE, MMM d"),
+                            fontSize = 16.sp,
+                            color = Color(0xFFBBBBBB)
+                        )
+                    }
+                    Text("Tap anywhere to dismiss", fontSize = 14.sp, color = Color(0xFF888888))
+                }
+            }
+        }
+    }
+
     if (appUpdate != null && !updateDismissed) {
         UpdateAvailableDialog(appUpdate!!) { updateDismissed = true }
     }
@@ -1157,7 +1380,7 @@ fun App(
                     )
                     Text("Forecast provider", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("pirate" to "Pirate Weather", "openmeteo" to "Open-Meteo (no key)", "openweather" to "OpenWeatherMap").forEach { (value, label) ->
+                        listOf("pirate" to "Pirate Weather", "openmeteo" to "Open-Meteo (no key)", "metnorway" to "MET Norway (no key)", "openweather" to "OpenWeatherMap").forEach { (value, label) ->
                             FilterChip(selected = providerInput == value, onClick = { providerInput = value }, label = { Text(label) })
                         }
                     }
@@ -1169,7 +1392,32 @@ fun App(
                         )
                     } else if (providerInput == "openmeteo") {
                         Text(
-                            "Open-Meteo needs no API key. Weather alerts are Pirate-only.",
+                            "Open-Meteo needs no API key. Alerts come from MET Norway when available.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text("Open-Meteo model", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "" to "Best mix (default)",
+                                "ecmwf_ifs025" to "ECMWF IFS",
+                                "ecmwf_aifs025_single" to "ECMWF AI",
+                                "gfs_seamless" to "GFS",
+                                "icon_seamless" to "ICON",
+                                "ukmo_seamless" to "UKMO",
+                                "gem_seamless" to "GEM"
+                            ).forEach { (value, label) ->
+                                FilterChip(selected = omModelInput == value, onClick = { omModelInput = value }, label = { Text(label) })
+                            }
+                        }
+                        Text(
+                            "Pin a single model instead of Open-Meteo's seamless blend.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (providerInput == "metnorway") {
+                        Text(
+                            "MET Norway (api.met.no) needs no API key and includes official warnings where issued. Data is converted from metric.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1195,6 +1443,20 @@ fun App(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Text("AI advice (optional)", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        geminiKeyInput, { geminiKeyInput = it },
+                        label = { Text("Gemini API key") },
+                        placeholder = { Text("For AI advice & Ask (optional)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Text(
+                        "Enables the AI advice card and ✨ Ask button. A compact summary of the current forecast is sent to Google's Gemini API. Stored only on this device (encrypted).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             latInput, { latInput = it; pendingPlaceName = "" },
@@ -1335,7 +1597,7 @@ fun App(
                         Column(Modifier.weight(1f)) {
                             Text("Alert notifications", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                if (providerInput == "openmeteo") "Alerts are not available from Open-Meteo" else "New weather alerts (needs an auto-refresh interval above)",
+                                if (providerInput == "openmeteo" || providerInput == "metnorway") "New weather alerts — via MET Norway warnings for Open-Meteo/MET Norway (needs an auto-refresh interval above)" else "New weather alerts (needs an auto-refresh interval above)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1405,6 +1667,41 @@ fun App(
                         Switch(checked = darkTheme, onCheckedChange = { onDarkThemeChange(it) })
                     }
                     SettingsSwitchRow("Flat layout (Overcast-style)", "Cards transparent — content sits directly on the gradient", flatInput) { flatInput = it }
+                    SettingsSwitchRow("Screensaver while charging", "Full-screen clock/weather when power connects (tap to dismiss)", saverInput) { saverInput = it }
+                    OutlinedButton(onClick = { showScreensaver = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Preview screensaver")
+                    }
+                    Text("Home sections", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Reorder with ↑ ↓; hide sections you don't use.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    sectionOrderInput.forEachIndexed { index, key ->
+                        val label = MOVABLE_SECTIONS.firstOrNull { it.first == key }?.second ?: key
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = sectionVisibleInput[key] ?: true,
+                                onCheckedChange = { sectionVisibleInput = sectionVisibleInput + (key to it) }
+                            )
+                            OutlinedButton(onClick = {
+                                if (index > 0) {
+                                    val l = sectionOrderInput.toMutableList()
+                                    val tmp = l[index - 1]; l[index - 1] = l[index]; l[index] = tmp
+                                    sectionOrderInput = l
+                                }
+                            }) { Text("↑") }
+                            Spacer(Modifier.width(6.dp))
+                            OutlinedButton(onClick = {
+                                if (index < sectionOrderInput.lastIndex) {
+                                    val l = sectionOrderInput.toMutableList()
+                                    val tmp = l[index + 1]; l[index + 1] = l[index]; l[index] = tmp
+                                    sectionOrderInput = l
+                                }
+                            }) { Text("↓") }
+                        }
+                    }
                     Text("Weather icons", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("emoji" to "😀 Emoji", "drawn" to "✏️ Drawn", "symbols" to "☀ Symbols", "none" to "None").forEach { (value, label) ->
@@ -1437,6 +1734,31 @@ fun App(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text("Icon pack", style = MaterialTheme.typography.titleSmall)
+                    SettingsSwitchRow("Use custom icon pack", "Images from an imported .zip named by condition (rain.png, clear-day.webp, …)", iconPackInput) { iconPackInput = it }
+                    OutlinedButton(
+                        onClick = { iconPackLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("🎨 Import icon pack (.zip)") }
+                    if (iconPackStatus.isNotBlank()) {
+                        Text(iconPackStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("Backup & restore", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Export all settings (including API keys) to a JSON file, or restore from one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { backupExportLauncher.launch("walker-climate-settings.json") },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("⬇ Backup settings") }
+                        OutlinedButton(
+                            onClick = { backupImportLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("⬆ Restore settings") }
+                    }
                     if (settingsError.isNotBlank()) {
                         Text(settingsError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
@@ -1450,7 +1772,11 @@ fun App(
                         lat == null || lat !in -90.0..90.0 -> settingsError = "Latitude must be between -90 and 90."
                         lon == null || lon !in -180.0..180.0 -> settingsError = "Longitude must be between -180 and 180."
                         else -> {
-                            repository.saveSettings(apiKeyInput, latInput, lonInput, unitsInput, providerInput, owmKeyInput)
+                            repository.saveSettings(apiKeyInput, latInput, lonInput, unitsInput, providerInput, owmKeyInput, geminiKeyInput)
+                            appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit()
+                                .putString("openmeteo_model", omModelInput)
+                                .putBoolean("icon_pack_enabled", iconPackInput)
+                                .apply()
                             setCurrentPlace(appContext, pendingPlaceName)
                             currentPlace = pendingPlaceName
                             AutoRefresh.setInterval(appContext, intervalInput)
@@ -1466,6 +1792,15 @@ fun App(
                             if (!persistentOn) PersistentWeatherNotification.clear(appContext)
                             iconStyle = iconStyleInput
                             flatLayoutOn = flatInput
+                            sectionOrder = sectionOrderInput
+                            sectionVisible = sectionVisibleInput
+                            screensaverOn = saverInput
+                            appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit().apply {
+                                putString("section_order", sectionOrderInput.joinToString(","))
+                                sectionVisibleInput.forEach { (k, v) -> putBoolean("section_${k}_visible", v) }
+                                putBoolean("screensaver_enabled", saverInput)
+                                apply()
+                            }
                             windUnitOverride = windUnitInput
                             pressureUnitOverride = pressureUnitInput
                             precipUnitOverride = precipUnitInput
@@ -1505,8 +1840,144 @@ private fun conditionGradient(icon: String, dark: Boolean): Brush {
 
 /** Animated weather backdrop (rain streaks, drifting snow, sun glow, stars)
  *  drawn behind the current-conditions card, inspired by Overcast's effects. */
+/** Immersive sky viewfinder (inspired by sameerasw/Overcast's SkyView):
+ *  rendered gradient sky with stars, a constellation, phase moon, land
+ *  silhouette and the live weather effects over the top. */
 @Composable
-private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier) {
+private fun SkyViewScreen(data: WeatherData, placeLabel: String, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(Modifier.fillMaxSize().clickable { onClose() }) {
+            Canvas(Modifier.matchParentSize()) {
+                val icon = data.currently["icon"] ?: ""
+                val hourNow = java.time.LocalTime.now().hour
+                val night = icon.contains("night") || hourNow >= 20 || hourNow < 6
+                val colors = when {
+                    icon == "clear-day" -> listOf(Color(0xFF2F6FD0), Color(0xFF9ED8FF))
+                    icon == "rain" || icon == "drizzle" || icon == "thunderstorm" || icon == "hail" ->
+                        listOf(Color(0xFF26313F), Color(0xFF4A5A6A))
+                    icon == "snow" || icon == "sleet" -> listOf(Color(0xFF8FA8BF), Color(0xFFE8F1F8))
+                    night -> listOf(Color(0xFF070B1E), Color(0xFF17264A))
+                    else -> listOf(Color(0xFF3E6FA3), Color(0xFF9DB8CF))
+                }
+                drawRect(Brush.verticalGradient(colors), size = size)
+                if (night) {
+                    for (i in 0 until 160) {
+                        val x = (((i * 137) % 1000) / 1000f) * size.width
+                        val y = (((i * 89) % 1000) / 1000f) * size.height * 0.75f
+                        val a = 0.25f + ((i * 31) % 10) / 10f * 0.7f
+                        drawCircle(Color.White.copy(alpha = a), radius = 1.5f + (i % 3), center = Offset(x, y))
+                    }
+                    val pts = listOf(
+                        Offset(size.width * 0.30f, size.height * 0.30f),
+                        Offset(size.width * 0.36f, size.height * 0.37f),
+                        Offset(size.width * 0.42f, size.height * 0.31f),
+                        Offset(size.width * 0.38f, size.height * 0.43f),
+                        Offset(size.width * 0.43f, size.height * 0.48f),
+                        Offset(size.width * 0.39f, size.height * 0.56f),
+                        Offset(size.width * 0.34f, size.height * 0.63f)
+                    )
+                    val links = listOf(0 to 1, 1 to 2, 1 to 3, 3 to 4, 3 to 5, 5 to 6)
+                    links.forEach { (a, b) -> drawLine(Color.White.copy(alpha = 0.45f), pts[a], pts[b], strokeWidth = 1.5f) }
+                    pts.forEach { drawCircle(Color.White.copy(alpha = 0.9f), radius = 3f, center = it) }
+                    val ageDays = (((java.time.LocalDate.now().toEpochDay() - java.time.LocalDate.of(2000, 1, 6).toEpochDay()) % 29.53058867) + 29.53058867) % 29.53058867
+                    val illum = ((1 - kotlin.math.cos(2 * Math.PI * ageDays / 29.53058867)) / 2).toFloat()
+                    val moonCenter = Offset(size.width * 0.80f, size.height * 0.20f)
+                    val moonR = size.width * 0.055f
+                    drawCircle(Color(0xFFFFE9A8), radius = moonR, center = moonCenter)
+                    drawCircle(
+                        colors.first(), radius = moonR,
+                        center = Offset(moonCenter.x + moonR * (1.6f - illum * 1.6f), moonCenter.y)
+                    )
+                }
+                val landColor = if (night) Color(0xFF0A0F1E) else Color(0xFF22392B)
+                val land = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0f, size.height)
+                    lineTo(0f, size.height * 0.86f)
+                    lineTo(size.width * 0.18f, size.height * 0.81f)
+                    lineTo(size.width * 0.38f, size.height * 0.85f)
+                    lineTo(size.width * 0.55f, size.height * 0.80f)
+                    lineTo(size.width * 0.74f, size.height * 0.84f)
+                    lineTo(size.width, size.height * 0.82f)
+                    lineTo(size.width, size.height)
+                    close()
+                }
+                drawPath(land, landColor)
+            }
+            WeatherEffectLayer(
+                icon = data.currently["icon"] ?: "",
+                modifier = Modifier.matchParentSize(),
+                hot = data.currently["temperature"]?.toDoubleOrNull()?.let { t -> t >= 28 } ?: false
+            )
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(placeLabel, fontSize = 18.sp, color = Color.White.copy(alpha = 0.85f))
+                Text(
+                    epochTime(System.currentTimeMillis() / 1000, "h:mm"),
+                    fontFamily = TallTempFontFamily,
+                    fontSize = 64.sp,
+                    color = Color.White
+                )
+                Text(
+                    "${data.currently["temperature"]?.toDoubleOrNull()?.roundToInt() ?: "—"}° · ${conditionDisplay(data.currently["icon"] ?: "").second}",
+                    fontSize = 24.sp,
+                    color = Color.White
+                )
+                Text("Tap anywhere to close", fontSize = 13.sp, color = Color.White.copy(alpha = 0.6f))
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+            ) { Text("✕", color = Color.White) }
+        }
+    }
+}
+
+private const val PROGRESSIVE_BLUR_AGSL = """
+uniform shader content;
+uniform float maxRadius;
+uniform float size_h;
+vec4 eval(vec2 p) {
+  float t = clamp(p.y / size_h, 0.0, 1.0);
+  float r = maxRadius * t;
+  vec4 s = content.eval(p);
+  s += content.eval(p + vec2(r, 0.0));
+  s += content.eval(p - vec2(r, 0.0));
+  s += content.eval(p + vec2(0.0, r));
+  s += content.eval(p - vec2(0.0, r));
+  s += content.eval(p + vec2(r * 0.7, r * 0.7));
+  s += content.eval(p - vec2(r * 0.7, r * 0.7));
+  s += content.eval(p + vec2(r * 0.7, -r * 0.7));
+  s += content.eval(p - vec2(r * 0.7, -r * 0.7));
+  return s / 9.0;
+}
+"""
+
+/** Blur that strengthens from top (sharp) to bottom (max radius), via an
+ *  AGSL runtime shader on API 33+; uniform blur fallback below that. */
+private fun Modifier.progressiveBlur(maxRadius: androidx.compose.ui.unit.Dp): Modifier {
+    if (android.os.Build.VERSION.SDK_INT < 33) {
+        return this.blur(radius = maxRadius)
+    }
+    return this.then(
+        Modifier.graphicsLayer {
+            val shader = android.graphics.RuntimeShader(PROGRESSIVE_BLUR_AGSL).apply {
+                setFloatUniform("maxRadius", maxRadius.toPx())
+                setFloatUniform("size_h", size.height.toFloat())
+            }
+            renderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+        }
+    )
+}
+
+@Composable
+private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier, hot: Boolean = false) {
     val effect = when (icon) {
         "rain", "drizzle", "thunderstorm", "hail" -> "rain"
         "snow", "sleet" -> "snow"
@@ -1537,6 +2008,22 @@ private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier) {
                     radius = w * 0.55f,
                     center = Offset(w * 0.85f, h * 0.15f)
                 )
+                if (hot) {
+                    // Heat haze: shimmering wavy lines rising in the lower frame.
+                    val wavePaint = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
+                    for (row in 0..3) {
+                        val baseY = h * (0.72f + row * 0.08f)
+                        val path = androidx.compose.ui.graphics.Path()
+                        var x = 0f
+                        path.moveTo(x, baseY)
+                        while (x < w) {
+                            x += 18f
+                            val y = baseY + kotlin.math.sin((x / w) * 25f + progress * 25f + row * 1.7f) * 5f
+                            path.lineTo(x, y)
+                        }
+                        drawPath(path, Color.White.copy(alpha = 0.10f), style = wavePaint)
+                    }
+                }
             }
             "stars" -> {
                 for (i in 0 until 60) {
@@ -1553,6 +2040,15 @@ private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier) {
                     val x = seedX * w
                     val y = ((seedY + progress) % 1f) * h
                     drawLine(Color(0xFF7FB2E5).copy(alpha = 0.35f), Offset(x, y), Offset(x - 4f, y + 14f), strokeWidth = 2f)
+                }
+                // Rain on glass: static droplets with highlights over the streaks.
+                val dropCount = (w / 26).toInt().coerceIn(24, 90)
+                for (i in 0 until dropCount) {
+                    val dx = (((i * 197) % 1000) / 1000f) * w
+                    val dy = (((i * 113) % 1000) / 1000f) * h
+                    val r = 2.5f + (i % 4) * 1.3f
+                    drawCircle(Color.White.copy(alpha = 0.10f), radius = r, center = Offset(dx, dy))
+                    drawCircle(Color.White.copy(alpha = 0.35f), radius = r * 0.35f, center = Offset(dx - r * 0.3f, dy - r * 0.3f))
                 }
             }
             "snow" -> {
@@ -1725,6 +2221,31 @@ private fun AqiCard(aqi: AirQuality) {
     }
 }
 
+/** Movable home sections (Settings to reorder/show-hide), in default order. */
+private val MOVABLE_SECTIONS = listOf(
+    "aqi" to "Air quality",
+    "pollen" to "Pollen",
+    "marine" to "Marine",
+    "graph" to "Hourly graph",
+    "temphistory" to "Temperature history",
+    "sun" to "Sun path",
+    "activities" to "Activities",
+    "radar" to "Radar"
+)
+
+private fun loadSectionOrder(context: Context): List<String> {
+    val saved = context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+        .getString("section_order", "") ?: ""
+    val known = MOVABLE_SECTIONS.map { it.first }
+    val fromPrefs = saved.split(",").map { it.trim() }.filter { it in known }
+    return fromPrefs + known.filter { it !in fromPrefs }
+}
+
+private fun loadSectionVisibility(context: Context): Map<String, Boolean> {
+    val prefs = context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+    return MOVABLE_SECTIONS.associate { (key, _) -> key to prefs.getBoolean("section_${key}_visible", true) }
+}
+
 /** WeatherMaster/Breezy-style plain-language wrap-up of today at the top of the list. */
 @Composable
 private fun DaySummaryCard(data: WeatherData, aqi: AirQuality?, tempUnit: String) {
@@ -1756,6 +2277,48 @@ private fun DaySummaryCard(data: WeatherData, aqi: AirQuality?, tempUnit: String
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("📋 Today's summary", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(parts.joinToString(". ") + ".", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** AI daily advice (Gemini, cached per hour) — hidden without an API key. */
+@Composable
+private fun AiAdviceCard(data: WeatherData, apiKey: String, tempUnit: String) {
+    if (apiKey.isBlank()) return
+    val context = LocalContext.current
+    var advice by remember(data) { mutableStateOf<String?>(null) }
+    var failed by remember(data) { mutableStateOf(false) }
+    LaunchedEffect(data) {
+        val cacheKey = "ai_advice_${java.time.LocalDate.now()}_${java.time.LocalTime.now().hour}"
+        val prefs = context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+        val cached = prefs.getString(cacheKey, null)
+        if (cached != null) {
+            advice = cached
+            return@LaunchedEffect
+        }
+        val txt = AiWeather.ask(
+            apiKey,
+            "You are a weather assistant. In 2-3 short friendly sentences, give practical " +
+                "advice for today (clothing, timing, rain, UV, wind). Weather: " +
+                AiWeather.contextSummary(data)
+        )
+        if (txt != null) {
+            advice = txt
+            prefs.edit().putString(cacheKey, txt).apply()
+        } else {
+            failed = true
+        }
+    }
+    val resolved = advice ?: return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("✨ AI advice", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(resolved, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Generated by Gemini from current weather data",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -1870,6 +2433,77 @@ private fun SunArcCard(day: DayEntry?, latitude: Double, longitude: Double, hour
  *  section, precipitation-probability bars hanging below the axis, drag to
  *  scrub (drives the hero preview), and the next-hour minutely rain strip
  *  inside the same card. Replaces the old chart + minutely + table cards. */
+/** DayDial (inspired by sameerasw/Overcast): drag around a 24-hour dial to
+ *  scrub the day; the selected hour drives the hero preview like the graph. */
+@Composable
+private fun DayDialCard(
+    hourly: List<HourEntry>,
+    selectedIndex: Int,
+    onSelectedIndexChange: (Int) -> Unit
+) {
+    val dayHours = hourly.take(24)
+    if (dayHours.size < 3) return
+    val haptic = LocalHapticFeedback.current
+    var lastHour by remember { mutableIntStateOf(-1) }
+    val lineColor = MaterialTheme.colorScheme.primary
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Day dial — drag to scrub today", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Canvas(
+                Modifier.fillMaxWidth().height(190.dp).pointerInput(dayHours.size) {
+                    fun hourAt(offset: Offset): Int {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        var deg = Math.toDegrees(kotlin.math.atan2((offset.y - center.y).toDouble(), (offset.x - center.x).toDouble())) + 90.0
+                        if (deg < 0) deg += 360.0
+                        return ((deg / 15.0).roundToInt() % 24).coerceIn(0, dayHours.size - 1)
+                    }
+                    fun applyHour(h: Int) {
+                        if (h != lastHour) {
+                            lastHour = h
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelectedIndexChange(h)
+                    }
+                    detectDragGestures(
+                        onDragStart = { applyHour(hourAt(it)) },
+                        onDrag = { change, _ -> applyHour(hourAt(change.position)); change.consume() }
+                    )
+                }
+            ) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = kotlin.math.min(size.width, size.height) * 0.42f
+                drawCircle(lineColor.copy(alpha = 0.35f), radius = radius, center = center, style = Stroke(width = 2f))
+                for (h in 0 until 24) {
+                    val ang = Math.toRadians(-90.0 + h * 15.0)
+                    val long = h % 6 == 0
+                    val r1 = radius * (if (long) 0.80f else 0.90f)
+                    val sx = center.x + kotlin.math.cos(ang).toFloat() * radius
+                    val sy = center.y + kotlin.math.sin(ang).toFloat() * radius
+                    val ex = center.x + kotlin.math.cos(ang).toFloat() * r1
+                    val ey = center.y + kotlin.math.sin(ang).toFloat() * r1
+                    drawLine(lineColor.copy(alpha = if (long) 0.8f else 0.4f), Offset(sx, sy), Offset(ex, ey), strokeWidth = if (long) 3f else 2f)
+                }
+                val sel = selectedIndex.coerceIn(0, dayHours.size - 1)
+                val selAng = Math.toRadians(-90.0 + sel * 15.0)
+                val dot = Offset(center.x + kotlin.math.cos(selAng).toFloat() * radius, center.y + kotlin.math.sin(selAng).toFloat() * radius)
+                drawCircle(lineColor, radius = 7f, center = dot)
+                drawCircle(Color.White, radius = 3f, center = dot)
+            }
+            Text(
+                if (selectedIndex in dayHours.indices) {
+                    val entry = dayHours[selectedIndex]
+                    val pct = entry.precipProbability?.let { if (it <= 1.0) (it * 100).roundToInt() else it.roundToInt() }
+                    "${epochTime(entry.epoch, "EEE h a")} · ${entry.temperature?.roundToInt() ?: "—"}° · ${conditionDisplay(entry.icon).second}" + (pct?.let { " · 💧$it%" } ?: "")
+                } else {
+                    "Drag around the dial to scrub today"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun UnifiedHourlyGraphCard(
@@ -1885,6 +2519,10 @@ private fun UnifiedHourlyGraphCard(
     val dayHours = hourly.take(24)
     if (dayHours.size < 3) return
     var metric by remember { mutableStateOf("temp") }
+    val hapticFeedback = LocalHapticFeedback.current
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex >= 0) hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
     fun metricValue(entry: HourEntry): Double? = when (metric) {
         "feels" -> entry.apparentTemperature ?: entry.temperature
         "wind" -> entry.windSpeed?.let { convertWind(it, units, windOverride, provider).first }
@@ -2071,6 +2709,23 @@ private fun TempHistoryCard(context: Context) {
 
 @Composable
 private fun WeatherGlyph(icon: String, style: String, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val packEnabled = remember {
+        context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getBoolean("icon_pack_enabled", false)
+    }
+    val packBitmap = remember(icon, packEnabled) {
+        if (!packEnabled || style == "none") null else loadIconPackBitmap(context, icon)
+    }
+    if (packBitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = packBitmap,
+            contentDescription = conditionDisplay(icon).second,
+            modifier = modifier.size(size),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+        )
+        return
+    }
     when (style) {
         "none" -> Spacer(modifier.size(size))
         "symbols" -> Box(modifier.size(size), contentAlignment = Alignment.Center) {
@@ -2081,6 +2736,56 @@ private fun WeatherGlyph(icon: String, style: String, size: androidx.compose.ui.
             Text(conditionDisplay(icon).first, fontSize = (size.value * 0.85f).sp)
         }
     }
+}
+
+/** Custom icon packs: a .zip of images named by weather icon
+ *  (clear-day.png, rain.webp, …) installed into filesDir/iconpack. */
+private val ICON_PACK_NAMES = setOf(
+    "clear-day", "clear-night", "partly-cloudy-day", "partly-cloudy-night",
+    "cloudy", "overcast", "rain", "drizzle", "thunderstorm",
+    "snow", "sleet", "hail", "fog", "wind"
+)
+
+private fun iconPackFile(context: Context, icon: String): java.io.File? {
+    val dir = java.io.File(context.filesDir, "iconpack")
+    if (!dir.exists()) return null
+    return listOf("png", "webp", "jpg", "jpeg")
+        .map { java.io.File(dir, "$icon.$it") }
+        .firstOrNull { it.exists() && it.length() > 0 }
+}
+
+private fun loadIconPackBitmap(context: Context, icon: String): androidx.compose.ui.graphics.ImageBitmap? {
+    val file = iconPackFile(context, icon) ?: return null
+    val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return null
+    return bmp.asImageBitmap()
+}
+
+private fun installIconPack(context: Context, uri: android.net.Uri): Int {
+    val dir = java.io.File(context.filesDir, "iconpack")
+    dir.mkdirs()
+    var count = 0
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        java.util.zip.ZipInputStream(java.io.BufferedInputStream(input)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val base = entry.name.substringAfterLast('/').substringBeforeLast('.')
+                    val ext = entry.name.substringAfterLast('.', "").lowercase()
+                    if (base in ICON_PACK_NAMES && ext in setOf("png", "webp", "jpg", "jpeg")) {
+                        val dest = java.io.File(dir, "$base.$ext")
+                        dest.outputStream().use { out -> zip.copyTo(out) }
+                        if (android.graphics.BitmapFactory.decodeFile(dest.absolutePath) == null) {
+                            dest.delete()
+                        } else {
+                            count++
+                        }
+                    }
+                }
+                entry = zip.nextEntry
+            }
+        }
+    }
+    return count
 }
 
 private fun symbolFor(icon: String): String = when (icon) {
@@ -2903,6 +3608,14 @@ class ConfigureWidgetActivity : ComponentActivity() {
                         com.walker.walkerweather.widget.WalkerWeatherHourlyWidget()
                     providerClass?.contains("Daily") == true ->
                         com.walker.walkerweather.widget.WalkerWeatherDailyWidget()
+                    providerClass?.contains("Card") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherCardWidget()
+                    providerClass?.contains("Pill") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherPillWidget()
+                    providerClass?.contains("Nowcast") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherNowcastWidget()
+                    providerClass?.contains("Aqi") == true ->
+                        com.walker.walkerweather.widget.WalkerWeatherAqiWidget()
                     else -> com.walker.walkerweather.widget.WalkerWeatherWidget()
                 }
                 widget.update(this@ConfigureWidgetActivity, glanceId)

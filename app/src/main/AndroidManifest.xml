@@ -81,6 +81,46 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/weather_lockscreen_info" />
         </receiver>
+        <receiver
+            android:name=".widget.WalkerWeatherCardWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/weather_card_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.WalkerWeatherPillWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/weather_pill_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.WalkerWeatherNowcastWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/weather_nowcast_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.WalkerWeatherAqiWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/weather_aqi_info" />
+        </receiver>
         <provider
             android:name=".WeatherContentProvider"
             android:authorities="com.walker.walkerclimate.weather"

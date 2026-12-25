@@ -223,8 +223,19 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
             }
             if ((provider == "pirate" && apiKey.isBlank()) || (provider == "openweather" && owmKey.isBlank()) || lat.isBlank() || lon.isBlank()) return@withContext Result.success()
 
-            val raw = WeatherApi.fetchRaw(apiKey, lat, lon, units, provider, owmKey)
-            val data = WeatherApi.parse(raw, units)
+            val omModel = ctx.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+                .getString("openmeteo_model", "") ?: ""
+            val raw = WeatherApi.fetchRaw(apiKey, lat, lon, units, provider, owmKey, omModel)
+            val parsed = WeatherApi.parse(raw, units)
+            val data = if (parsed.alerts.isEmpty() && (provider == "openmeteo" || provider == "metnorway")) {
+                val la = lat.toDoubleOrNull()
+                val lo = lon.toDoubleOrNull()
+                val metAlerts = if (la == null || lo == null) emptyList() else
+                    runCatching { WeatherApi.fetchMetAlerts(la, lo) }.getOrDefault(emptyList())
+                if (metAlerts.isEmpty()) parsed else parsed.copy(alerts = metAlerts)
+            } else {
+                parsed
+            }
             WeatherApi.saveCache(ctx, raw)
             com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(ctx)
             if (AutoRefresh.persistentEnabled(ctx)) {

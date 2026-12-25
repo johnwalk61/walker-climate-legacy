@@ -888,6 +888,471 @@ class WalkerWeatherDailyWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = WalkerWeatherDailyWidget()
 }
 
+private fun widgetBackgroundMode(context: Context): String =
+    context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+        .getString("widget_background", "theme") ?: "theme"
+
+private fun widgetUseLightText(context: Context, bgMode: String): Boolean {
+    val systemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val themePrefs = context.getSharedPreferences("walker_weather_preferences", Context.MODE_PRIVATE)
+    val themeDark = if (themePrefs.contains("dark_theme")) {
+        themePrefs.getBoolean("dark_theme", systemNight)
+    } else {
+        systemNight
+    }
+    return when (bgMode) {
+        "light" -> false
+        "dark", "translucent", "sky", "transparent" -> true
+        else -> themeDark
+    }
+}
+
+private fun widgetBgProvider(bgMode: String, themeDark: Boolean): ColorProvider? = when (bgMode) {
+    "dark" -> FixedColorProvider(Color(0xFF10151D))
+    "light" -> FixedColorProvider(Color(0xFFF4F8FB))
+    "translucent" -> FixedColorProvider(Color(0x99000000))
+    "transparent", "sky" -> null
+    else -> FixedColorProvider(if (themeDark) Color(0xFF141218) else Color(0xFFFFFBFE))
+}
+
+private fun widgetThemeDark(context: Context): Boolean {
+    val systemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val themePrefs = context.getSharedPreferences("walker_weather_preferences", Context.MODE_PRIVATE)
+    return if (themePrefs.contains("dark_theme")) themePrefs.getBoolean("dark_theme", systemNight) else systemNight
+}
+
+/** Card widget (Sameera-Overcast-style): place, big temperature and a
+ *  detail column (H/L, precip, feels-like, sunrise/sunset). */
+class WalkerWeatherCardWidget : GlanceAppWidget() {
+    override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val (data, placeName) = loadForecastWidgetData(context, id)
+        val bgMode = widgetBackgroundMode(context)
+        val useLightText = widgetUseLightText(context, bgMode)
+        val themeDark = widgetThemeDark(context)
+
+        provideContent {
+            GlanceTheme {
+                val contentColor = if (useLightText) FixedColorProvider(Color.White) else FixedColorProvider(Color(0xFF1A1C1E))
+                val subColor = if (useLightText) FixedColorProvider(Color(0xCCFFFFFF)) else FixedColorProvider(Color(0xFF5F6368))
+                val bgProvider = widgetBgProvider(bgMode, themeDark)
+                Box(
+                    GlanceModifier.fillMaxSize()
+                        .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
+                        .cornerRadius(android.R.dimen.system_app_widget_background_radius)
+                        .padding(14.dp)
+                        .clickable(actionStartActivity<MainActivity>())
+                ) {
+                    if (bgMode == "sky") {
+                        Image(
+                            provider = ImageProvider(skyGradientBitmap()),
+                            contentDescription = null,
+                            modifier = GlanceModifier.fillMaxSize(),
+                            contentScale = androidx.glance.layout.ContentScale.Crop
+                        )
+                    }
+                    if (data == null) {
+                        Text("Open Walker Climate to load", style = TextStyle(color = subColor, fontSize = 13.sp))
+                    } else {
+                        val temp = data.currently["temperature"]?.toDoubleOrNull()
+                        val (emoji, label) = conditionDisplay(data.currently["icon"] ?: "")
+                        val today = data.daily.firstOrNull()
+                        val feels = data.currently["apparentTemperature"]?.toDoubleOrNull()
+                        val nextPrecip = data.hourly.firstOrNull()?.precipProbability
+                        Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(GlanceModifier.defaultWeight()) {
+                                Text(
+                                    placeName?.takeIf { it.isNotBlank() } ?: "Walker Climate",
+                                    style = TextStyle(color = subColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(emoji, style = TextStyle(color = contentColor, fontSize = 30.sp))
+                                    Spacer(modifier = GlanceModifier.width(8.dp))
+                                    Text(
+                                        "${temp?.roundToInt() ?: "—"}°",
+                                        style = TextStyle(color = contentColor, fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                                Text(label, style = TextStyle(color = subColor, fontSize = 13.sp))
+                            }
+                            Column {
+                                Text(
+                                    "H ${today?.tempHigh?.roundToInt() ?: "—"}°  L ${today?.tempLow?.roundToInt() ?: "—"}°",
+                                    style = TextStyle(color = contentColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                )
+                                nextPrecip?.let { p ->
+                                    val pct = (if (p <= 1.0) p * 100 else p).roundToInt()
+                                    Text("💧 Rain $pct%", style = TextStyle(color = subColor, fontSize = 12.sp))
+                                }
+                                feels?.let {
+                                    Text("Feels ${it.roundToInt()}°", style = TextStyle(color = subColor, fontSize = 12.sp))
+                                }
+                                val (sunrise, sunset) = today?.let { it.sunriseEpoch to it.sunsetEpoch } ?: (0L to 0L)
+                                if (sunrise > 0 && sunset > 0) {
+                                    Text(
+                                        "🌅 ${epochTimeLabel(sunrise, "h:mm a")}  🌇 ${epochTimeLabel(sunset, "h:mm a")}",
+                                        style = TextStyle(color = subColor, fontSize = 12.sp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        suspend fun updateAllWidgets(context: Context) {
+            WalkerWeatherCardWidget().updateAll(context)
+        }
+    }
+}
+
+class WalkerWeatherCardWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = WalkerWeatherCardWidget()
+}
+
+/** Pill widget (Sameera-Overcast-style): one compact row — icon,
+ *  temperature, condition, H/L and precip chance. */
+class WalkerWeatherPillWidget : GlanceAppWidget() {
+    override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val (data, placeName) = loadForecastWidgetData(context, id)
+        val bgMode = widgetBackgroundMode(context)
+        val useLightText = widgetUseLightText(context, bgMode)
+        val themeDark = widgetThemeDark(context)
+
+        provideContent {
+            GlanceTheme {
+                val contentColor = if (useLightText) FixedColorProvider(Color.White) else FixedColorProvider(Color(0xFF1A1C1E))
+                val subColor = if (useLightText) FixedColorProvider(Color(0xCCFFFFFF)) else FixedColorProvider(Color(0xFF5F6368))
+                val bgProvider = widgetBgProvider(bgMode, themeDark)
+                Box(
+                    GlanceModifier.fillMaxSize()
+                        .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
+                        .cornerRadius(android.R.dimen.system_app_widget_background_radius)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .clickable(actionStartActivity<MainActivity>())
+                ) {
+                    if (bgMode == "sky") {
+                        Image(
+                            provider = ImageProvider(skyGradientBitmap()),
+                            contentDescription = null,
+                            modifier = GlanceModifier.fillMaxSize(),
+                            contentScale = androidx.glance.layout.ContentScale.Crop
+                        )
+                    }
+                    if (data == null) {
+                        Text("Open Walker Climate to load", style = TextStyle(color = subColor, fontSize = 13.sp))
+                    } else {
+                        val temp = data.currently["temperature"]?.toDoubleOrNull()
+                        val (emoji, label) = conditionDisplay(data.currently["icon"] ?: "")
+                        val today = data.daily.firstOrNull()
+                        val nextPrecip = data.hourly.firstOrNull()?.precipProbability
+                        Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(emoji, style = TextStyle(color = contentColor, fontSize = 20.sp))
+                            Spacer(modifier = GlanceModifier.width(6.dp))
+                            Text(
+                                "${temp?.roundToInt() ?: "—"}°",
+                                style = TextStyle(color = contentColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            )
+                            Spacer(modifier = GlanceModifier.width(8.dp))
+                            Text(
+                                label,
+                                style = TextStyle(color = subColor, fontSize = 13.sp),
+                                modifier = GlanceModifier.defaultWeight()
+                            )
+                            val parts = mutableListOf<String>()
+                            parts += "H ${today?.tempHigh?.roundToInt() ?: "—"}° L ${today?.tempLow?.roundToInt() ?: "—"}°"
+                            nextPrecip?.let { p ->
+                                val pct = (if (p <= 1.0) p * 100 else p).roundToInt()
+                                parts += "💧$pct%"
+                            }
+                            Text(parts.joinToString("  "), style = TextStyle(color = subColor, fontSize = 12.sp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        suspend fun updateAllWidgets(context: Context) {
+            WalkerWeatherPillWidget().updateAll(context)
+        }
+    }
+}
+
+class WalkerWeatherPillWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = WalkerWeatherPillWidget()
+}
+
+/** Nowcast widget (Sameera-Overcast-style): next-hour precip bars with a
+ *  plain-language "rain in ~N min / no rain this hour" headline. */
+class WalkerWeatherNowcastWidget : GlanceAppWidget() {
+    override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val (data, placeName) = loadForecastWidgetData(context, id)
+        val bgMode = widgetBackgroundMode(context)
+        val useLightText = widgetUseLightText(context, bgMode)
+        val themeDark = widgetThemeDark(context)
+
+        provideContent {
+            GlanceTheme {
+                val contentColor = if (useLightText) FixedColorProvider(Color.White) else FixedColorProvider(Color(0xFF1A1C1E))
+                val subColor = if (useLightText) FixedColorProvider(Color(0xCCFFFFFF)) else FixedColorProvider(Color(0xFF5F6368))
+                val bgProvider = widgetBgProvider(bgMode, themeDark)
+                Box(
+                    GlanceModifier.fillMaxSize()
+                        .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
+                        .cornerRadius(android.R.dimen.system_app_widget_background_radius)
+                        .padding(14.dp)
+                        .clickable(actionStartActivity<MainActivity>())
+                ) {
+                    if (bgMode == "sky") {
+                        Image(
+                            provider = ImageProvider(skyGradientBitmap()),
+                            contentDescription = null,
+                            modifier = GlanceModifier.fillMaxSize(),
+                            contentScale = androidx.glance.layout.ContentScale.Crop
+                        )
+                    }
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                placeName?.takeIf { it.isNotBlank() } ?: "Nowcast",
+                                style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                modifier = GlanceModifier.defaultWeight()
+                            )
+                            Text("Next hour", style = TextStyle(color = subColor, fontSize = 11.sp))
+                        }
+                        Spacer(modifier = GlanceModifier.height(8.dp))
+                        if (data == null) {
+                            Text("Open Walker Climate to load", style = TextStyle(color = subColor, fontSize = 13.sp))
+                        } else {
+                            val probs = data.minutely.map { m ->
+                                val p = m.precipProbability
+                                when {
+                                    p == null -> if ((m.precipIntensity ?: 0.0) > 0.0) 0.6 else 0.0
+                                    p <= 1.0 -> p
+                                    else -> p / 100.0
+                                }
+                            }
+                            val rainInMin = probs.indexOfFirst { it >= 0.5 }
+                            val headline = when {
+                                probs.isEmpty() -> {
+                                    val hp = data.hourly.firstOrNull()?.precipProbability
+                                    val pct = hp?.let { (if (it <= 1.0) it * 100 else it).roundToInt() }
+                                    if (pct != null && pct >= 50) "Rain likely this hour 💧$pct%" else "No rain expected this hour"
+                                }
+                                rainInMin < 0 -> "No rain in the next hour"
+                                rainInMin == 0 -> "Rain now 🌧"
+                                else -> "Rain likely in ~$rainInMin min 🌧"
+                            }
+                            val temp = data.currently["temperature"]?.toDoubleOrNull()
+                            val (emoji, _) = conditionDisplay(data.currently["icon"] ?: "")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(emoji, style = TextStyle(color = contentColor, fontSize = 18.sp))
+                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                Text(
+                                    "${temp?.roundToInt() ?: "—"}°",
+                                    style = TextStyle(color = contentColor, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                )
+                                Spacer(modifier = GlanceModifier.width(10.dp))
+                                Text(headline, style = TextStyle(color = subColor, fontSize = 13.sp))
+                            }
+                            Spacer(modifier = GlanceModifier.height(10.dp))
+                            if (probs.size >= 2) {
+                                val widgetSize = LocalSize.current
+                                val density = context.resources.displayMetrics.density
+                                val bars = remember(probs, useLightText) {
+                                    runCatching {
+                                        renderPrecipBarsBitmap(
+                                            values = probs,
+                                            colorInt = 0xFF4AA3FF.toInt(),
+                                            widthPx = (widgetSize.width.value * density * 0.94f).toInt().coerceAtLeast(2),
+                                            heightPx = (36 * density).toInt().coerceAtLeast(2)
+                                        )
+                                    }.getOrNull()
+                                }
+                                if (bars != null) {
+                                    Image(
+                                        provider = ImageProvider(bars),
+                                        contentDescription = null,
+                                        modifier = GlanceModifier.fillMaxWidth().height(36.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        suspend fun updateAllWidgets(context: Context) {
+            WalkerWeatherNowcastWidget().updateAll(context)
+        }
+    }
+}
+
+class WalkerWeatherNowcastWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = WalkerWeatherNowcastWidget()
+}
+
+/** Air-quality widget (Sameera-Overcast-style): current US AQI with
+ *  category, PM2.5 and a 12-hour trend sparkline. */
+class WalkerWeatherAqiWidget : GlanceAppWidget() {
+    override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val (data, placeName) = loadForecastWidgetData(context, id)
+        val aqi = if (data != null) {
+            withContext(Dispatchers.IO) {
+                runCatching { WeatherApi.fetchAqi(data.latitude, data.longitude) }.getOrNull()
+            }
+        } else {
+            null
+        }
+        val bgMode = widgetBackgroundMode(context)
+        val useLightText = widgetUseLightText(context, bgMode)
+        val themeDark = widgetThemeDark(context)
+
+        provideContent {
+            GlanceTheme {
+                val contentColor = if (useLightText) FixedColorProvider(Color.White) else FixedColorProvider(Color(0xFF1A1C1E))
+                val subColor = if (useLightText) FixedColorProvider(Color(0xCCFFFFFF)) else FixedColorProvider(Color(0xFF5F6368))
+                val bgProvider = widgetBgProvider(bgMode, themeDark)
+                Box(
+                    GlanceModifier.fillMaxSize()
+                        .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
+                        .cornerRadius(android.R.dimen.system_app_widget_background_radius)
+                        .padding(14.dp)
+                        .clickable(actionStartActivity<MainActivity>())
+                ) {
+                    if (bgMode == "sky") {
+                        Image(
+                            provider = ImageProvider(skyGradientBitmap()),
+                            contentDescription = null,
+                            modifier = GlanceModifier.fillMaxSize(),
+                            contentScale = androidx.glance.layout.ContentScale.Crop
+                        )
+                    }
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                placeName?.takeIf { it.isNotBlank() } ?: "Air quality",
+                                style = TextStyle(color = contentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                modifier = GlanceModifier.defaultWeight()
+                            )
+                            Text("US AQI", style = TextStyle(color = subColor, fontSize = 11.sp))
+                        }
+                        Spacer(modifier = GlanceModifier.height(8.dp))
+                        val aqiValue = aqi?.aqi
+                        if (aqiValue == null) {
+                            Text(
+                                "Open Walker Climate to load AQI",
+                                style = TextStyle(color = subColor, fontSize = 13.sp)
+                            )
+                        } else {
+                            val (category, _) = aqiCategory(aqiValue)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "$aqiValue",
+                                    style = TextStyle(color = contentColor, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                                )
+                                Spacer(modifier = GlanceModifier.width(10.dp))
+                                Column {
+                                    Text(category, style = TextStyle(color = subColor, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                                    aqi.pm25?.let { pm ->
+                                        Text(
+                                            "PM2.5 ${pm.roundToInt()} µg/m³",
+                                            style = TextStyle(color = subColor, fontSize = 12.sp)
+                                        )
+                                    }
+                                }
+                            }
+                            val sparkValues = aqi.hourly.map { it.second }
+                            if (sparkValues.size >= 2) {
+                                Spacer(modifier = GlanceModifier.height(6.dp))
+                                val widgetSize = LocalSize.current
+                                val density = context.resources.displayMetrics.density
+                                val spark = remember(sparkValues, useLightText) {
+                                    runCatching {
+                                        renderSparklineBitmap(
+                                            values = sparkValues,
+                                            colorInt = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
+                                            widthPx = (widgetSize.width.value * density * 0.94f).toInt().coerceAtLeast(2),
+                                            heightPx = (16 * density).toInt().coerceAtLeast(2)
+                                        )
+                                    }.getOrNull()
+                                }
+                                if (spark != null) {
+                                    Image(
+                                        provider = ImageProvider(spark),
+                                        contentDescription = null,
+                                        modifier = GlanceModifier.fillMaxWidth().height(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        suspend fun updateAllWidgets(context: Context) {
+            WalkerWeatherAqiWidget().updateAll(context)
+        }
+    }
+}
+
+class WalkerWeatherAqiWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = WalkerWeatherAqiWidget()
+}
+
+private fun aqiCategory(aqi: Int): Pair<String, Int> = when {
+    aqi <= 50 -> "Good" to 0xFF2E7D32.toInt()
+    aqi <= 100 -> "Moderate" to 0xFFF9A825.toInt()
+    aqi <= 150 -> "Unhealthy for sensitive groups" to 0xFFEF6C00.toInt()
+    aqi <= 200 -> "Unhealthy" to 0xFFC62828.toInt()
+    aqi <= 300 -> "Very unhealthy" to 0xFF6A1B9A.toInt()
+    else -> "Hazardous" to 0xFFAD1457.toInt()
+}
+
+/** Rounded vertical bars (0–1 probabilities) for the nowcast widget. */
+private fun renderPrecipBarsBitmap(values: List<Double>, colorInt: Int, widthPx: Int, heightPx: Int): Bitmap {
+    val width = widthPx.coerceAtLeast(2)
+    val height = heightPx.coerceAtLeast(2)
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    if (values.isEmpty()) return bmp
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorInt
+        style = Paint.Style.FILL
+    }
+    val gap = 1.5f
+    val barW = (width.toFloat() / values.size).coerceAtLeast(2f)
+    values.forEachIndexed { index, p ->
+        val frac = p.coerceIn(0.0, 1.0).toFloat()
+        val barH = (height * frac).coerceAtLeast(if (frac > 0f) 3f else 0f)
+        val left = index * barW + gap / 2f
+        val top = height - barH
+        val rect = android.graphics.RectF(left, top, left + barW - gap, height.toFloat())
+        canvas.drawRoundRect(rect, barW * 0.3f, barW * 0.3f, paint)
+    }
+    return bmp
+}
+
 class WalkerWeatherWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = WalkerWeatherWidget()
 

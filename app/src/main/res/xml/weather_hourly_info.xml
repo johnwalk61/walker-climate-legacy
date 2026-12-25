@@ -6,6 +6,7 @@
     android:initialLayout="@layout/widget_weather"
     android:minHeight="110dp"
     android:minWidth="180dp"
+    android:previewImage="@drawable/widget_preview_hourly"
     android:previewLayout="@layout/widget_hourly_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
