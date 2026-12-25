@@ -223,7 +223,11 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                 )
                             }.getOrNull()
                         }
-                        Row(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = GlanceModifier.defaultWeight()
+                                .then(if (isWide) GlanceModifier.fillMaxWidth() else GlanceModifier),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             if (isWide) {
                                 Column(horizontalAlignment = Alignment.Start) {
                                     if (timeBitmap != null) {
