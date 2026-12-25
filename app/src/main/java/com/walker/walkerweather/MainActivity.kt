@@ -157,6 +157,24 @@ private val AppTypography = Typography(
     labelSmall = TextStyle(fontFamily = AppFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp)
 )
 
+/** Expressive large-corner shapes for the optional shaped layout
+ *  (Breezy Weather / M3 Expressive blocks), scoped to the main content. */
+private val ShapedShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(18.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(32.dp),
+    extraLarge = RoundedCornerShape(40.dp)
+)
+
+/** Alternating asymmetric tile corners for the shaped detail grid. */
+private fun shapedTileShape(index: Int): RoundedCornerShape = when (index % 4) {
+    0 -> RoundedCornerShape(topStart = 36.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 36.dp)
+    1 -> RoundedCornerShape(topStart = 14.dp, topEnd = 36.dp, bottomStart = 36.dp, bottomEnd = 14.dp)
+    2 -> RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
+    else -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 28.dp, bottomEnd = 28.dp)
+}
+
 class MainActivity : ComponentActivity() {
     private lateinit var repository: WeatherRepository
 
@@ -263,6 +281,16 @@ fun App(
         )
     }
     var flatInput by remember { mutableStateOf(false) }
+    // Optional Breezy-style shaped layout (off by default): expressive
+    // large-corner blocks + shaped detail tiles. While on it overrides the
+    // flat/card presentation; turning it off restores the flat/card choice.
+    var shapedLayoutOn by remember {
+        mutableStateOf(
+            appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+                .getBoolean("shaped_layout", false)
+        )
+    }
+    var shapedInput by remember { mutableStateOf(false) }
     var sectionOrder by remember { mutableStateOf(loadSectionOrder(appContext)) }
     var sectionVisible by remember { mutableStateOf(loadSectionVisibility(appContext)) }
     var sectionOrderInput by remember { mutableStateOf(sectionOrder) }
@@ -409,6 +437,7 @@ fun App(
         condPollenOn = AutoRefresh.conditionEnabled(appContext, "pollen", false)
         condPollenLevel = AutoRefresh.conditionLevel(appContext, "pollen", 1)
         flatInput = flatLayoutOn
+        shapedInput = shapedLayoutOn
         sectionOrderInput = sectionOrder
         sectionVisibleInput = sectionVisible
         saverInput = screensaverOn
@@ -585,7 +614,9 @@ fun App(
     val collapseProgress = (scrollState.value / with(LocalDensity.current) { 140.dp.toPx() }).coerceIn(0f, 1f)
     // Flat (Overcast-style) layout: transparent surfaces scoped to the main
     // scroll content only, so dialogs/settings keep their normal containers.
-    val contentColorScheme = if (flatLayoutOn) {
+    // The optional shaped layout overrides flat while enabled.
+    val effectiveFlat = flatLayoutOn && !shapedLayoutOn
+    val contentColorScheme = if (effectiveFlat) {
         val base = MaterialTheme.colorScheme
         val fg = if (darkTheme) Color.White else Color(0xFF10151D)
         val fgVar = if (darkTheme) Color(0xCCFFFFFF) else Color(0xFF44474F)
@@ -606,7 +637,7 @@ fun App(
         MaterialTheme.colorScheme
     }
     // Flat-mode typography polish: tracked, semibold section titles.
-    val contentTypography = if (flatLayoutOn) {
+    val contentTypography = if (effectiveFlat) {
         val typo = MaterialTheme.typography
         typo.copy(
             titleMedium = typo.titleMedium.copy(letterSpacing = 0.8.sp, fontWeight = FontWeight.Bold),
@@ -770,11 +801,15 @@ fun App(
                 val windUnit = when (units) { "us", "uk2" -> "mph"; "ca" -> "km/h"; else -> "m/s" }
                 val distUnit = if (units == "us" || units == "uk2") "mi" else "km"
                 val pressureUnit = if (units == "us") "inHg" else "hPa"
-                MaterialTheme(colorScheme = contentColorScheme, typography = contentTypography) {
+                MaterialTheme(
+                    colorScheme = contentColorScheme,
+                    typography = contentTypography,
+                    shapes = if (shapedLayoutOn) ShapedShapes else MaterialTheme.shapes
+                ) {
                 Column(
                     Modifier.fillMaxSize().verticalScroll(scrollState)
-                        .padding(horizontal = if (flatLayoutOn) 18.dp else 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (flatLayoutOn) 18.dp else 10.dp)
+                        .padding(horizontal = if (shapedLayoutOn) 16.dp else if (effectiveFlat) 18.dp else 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (shapedLayoutOn) 14.dp else if (effectiveFlat) 18.dp else 10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -912,44 +947,65 @@ fun App(
                                 }
                             }
                             HorizontalDivider()
-                            DetailRow("Humidity", percentText(data.currently["humidity"]))
-                            DetailRow(
-                                "Wind",
-                                windText(data.currently["windSpeed"], units, windUnitOverride, repository.effectiveProvider(), data.currently["windBearing"])
-                            )
-                            DetailRow("Gusts", windText(data.currently["windGust"], units, windUnitOverride, repository.effectiveProvider()))
-                            DetailRow("Dew point", "${formatNum(data.currently["dewPoint"])}$tempUnit")
-                            DetailRow("Pressure", pressureText(data.currently["pressure"], units, pressureUnitOverride, repository.effectiveProvider()))
-                            DetailRow("UV index", formatNum(data.currently["uvIndex"], 0))
                             val uvPeak = data.hourly.filter { entry ->
                                 entry.uvIndex != null &&
                                     Instant.ofEpochSecond(entry.epoch).atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()
                             }.maxByOrNull { it.uvIndex ?: 0.0 }
-                            uvPeak?.let { DetailRow("UV peak", "${it.uvIndex!!.roundToInt()} at ${epochTime(it.epoch, "h:mm a")}") }
-                            DetailRow("Visibility", "${formatNum(data.currently["visibility"])} $distUnit")
-                            DetailRow("Cloud cover", percentText(data.currently["cloudCover"]))
-                            DetailRow("Precip chance", percentText(data.currently["precipProbability"]))
-                            state.otherTemp?.let { altTemp ->
-                                DetailRow(
-                                    "Alt source (${state.otherProviderLabel ?: "other"})",
-                                    "${formatNum(altTemp.toString())}$tempUnit"
-                                )
-                            }
-                            val today = data.daily.firstOrNull()
-                            if (today != null && today.sunriseEpoch > 0) {
-                                DetailRow("Sunrise", epochTime(today.sunriseEpoch, "h:mm a"))
-                            }
-                            if (today != null && today.sunsetEpoch > 0) {
-                                DetailRow("Sunset", epochTime(today.sunsetEpoch, "h:mm a"))
-                            }
-                            DetailRow("Moon", moonPhaseText(LocalDate.now()))
                             val moonEvents = remember(data.latitude, data.longitude) {
                                 moonRiseSet(LocalDate.now(), data.latitude, data.longitude)
                             }
-                            moonEvents.first?.let { DetailRow("Moonrise", epochTime(it, "h:mm a")) }
-                            moonEvents.second?.let { DetailRow("Moonset", epochTime(it, "h:mm a")) }
-                            state.storm?.let { stormData ->
-                                stormRiskLabel(stormData)?.let { label -> DetailRow("Storm risk", label) }
+                            val detailItems = mutableListOf<Pair<String, String>>().apply {
+                                add("Humidity" to percentText(data.currently["humidity"]))
+                                add("Wind" to windText(data.currently["windSpeed"], units, windUnitOverride, repository.effectiveProvider(), data.currently["windBearing"]))
+                                add("Gusts" to windText(data.currently["windGust"], units, windUnitOverride, repository.effectiveProvider()))
+                                add("Dew point" to "${formatNum(data.currently["dewPoint"])}$tempUnit")
+                                add("Pressure" to pressureText(data.currently["pressure"], units, pressureUnitOverride, repository.effectiveProvider()))
+                                add("UV index" to formatNum(data.currently["uvIndex"], 0))
+                                uvPeak?.let { add("UV peak" to "${it.uvIndex!!.roundToInt()} at ${epochTime(it.epoch, "h:mm a")}") }
+                                add("Visibility" to "${formatNum(data.currently["visibility"])} $distUnit")
+                                add("Cloud cover" to percentText(data.currently["cloudCover"]))
+                                add("Precip chance" to percentText(data.currently["precipProbability"]))
+                                state.otherTemp?.let { altTemp ->
+                                    add("Alt source (${state.otherProviderLabel ?: "other"})" to "${formatNum(altTemp.toString())}$tempUnit")
+                                }
+                                val todayD = data.daily.firstOrNull()
+                                if (todayD != null && todayD.sunriseEpoch > 0) {
+                                    add("Sunrise" to epochTime(todayD.sunriseEpoch, "h:mm a"))
+                                }
+                                if (todayD != null && todayD.sunsetEpoch > 0) {
+                                    add("Sunset" to epochTime(todayD.sunsetEpoch, "h:mm a"))
+                                }
+                                add("Moon" to moonPhaseText(LocalDate.now()))
+                                moonEvents.first?.let { add("Moonrise" to epochTime(it, "h:mm a")) }
+                                moonEvents.second?.let { add("Moonset" to epochTime(it, "h:mm a")) }
+                                state.storm?.let { stormData ->
+                                    stormRiskLabel(stormData)?.let { label -> add("Storm risk" to label) }
+                                }
+                            }
+                            if (shapedLayoutOn) {
+                                // Shaped layout: Breezy-style detail tiles in a
+                                // two-column grid with alternating expressive corners.
+                                detailItems.chunked(2).forEachIndexed { rowIdx, pair ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        pair.forEachIndexed { colIdx, (label, value) ->
+                                            Surface(
+                                                shape = shapedTileShape(rowIdx * 2 + colIdx),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(label, style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                    Text(value, style = MaterialTheme.typography.bodyLarge,
+                                                        fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            } else {
+                                detailItems.forEach { (label, value) -> DetailRow(label, value) }
                             }
                         }
                         }
@@ -1071,7 +1127,7 @@ fun App(
                         val isExpanded = expandedDayEpoch == day.epoch
                         Card(Modifier.fillMaxWidth().clickable { expandedDayEpoch = if (isExpanded) -1L else day.epoch }) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (flatLayoutOn && dayIndex > 0) {
+                                if (effectiveFlat && dayIndex > 0) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f))
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1175,7 +1231,7 @@ fun App(
                         Surface(
                             onClick = { scope.launch { scrollState.animateScrollTo(0) } },
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (flatLayoutOn) 0.55f else 0.88f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (effectiveFlat) 0.55f else 0.88f),
                             shadowElevation = 4.dp,
                             modifier = Modifier.align(Alignment.Center)
                         ) {
@@ -1815,6 +1871,7 @@ fun App(
                         Switch(checked = darkTheme, onCheckedChange = { onDarkThemeChange(it) })
                     }
                     SettingsSwitchRow("Flat layout (Overcast-style)", "Cards transparent — content sits directly on the gradient", flatInput) { flatInput = it }
+                    SettingsSwitchRow("Shaped layout (Breezy-style)", "Optional expressive shaped blocks + shaped detail tiles — overrides Flat while on", shapedInput) { shapedInput = it }
                     SettingsSwitchRow("Screensaver while charging", "Full-screen clock/weather when power connects (tap to dismiss)", saverInput) { saverInput = it }
                     OutlinedButton(onClick = { showScreensaver = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Preview screensaver")
@@ -1953,6 +2010,7 @@ fun App(
                             if (!persistentOn) PersistentWeatherNotification.clear(appContext)
                             iconStyle = iconStyleInput
                             flatLayoutOn = flatInput
+                            shapedLayoutOn = shapedInput
                             sectionOrder = sectionOrderInput
                             sectionVisible = sectionVisibleInput
                             screensaverOn = saverInput
@@ -1972,7 +2030,8 @@ fun App(
                                 .putString("wind_unit_override", windUnitInput)
                                 .putString("pressure_unit_override", pressureUnitInput)
                                 .putString("precip_unit_override", precipUnitInput)
-                                .putBoolean("flat_layout", flatInput).apply()
+                                .putBoolean("flat_layout", flatInput)
+                                .putBoolean("shaped_layout", shapedInput).apply()
                             com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(appContext)
                             settingsOpen = false
                             scope.launch { repository.refresh() }
