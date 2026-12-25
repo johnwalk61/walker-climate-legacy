@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -300,6 +301,8 @@ fun App(
         mutableStateOf(appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).getBoolean("screensaver_enabled", false))
     }
     var saverInput by remember { mutableStateOf(false) }
+    var sceneInput by remember { mutableStateOf("auto") }
+    var wallpaperFxInput by remember { mutableStateOf(true) }
     var showScreensaver by remember { mutableStateOf(false) }
     var showSkyView by remember { mutableStateOf(false) }
     var topBarMenuOpen by remember { mutableStateOf(false) }
@@ -450,6 +453,10 @@ fun App(
         sectionOrderInput = sectionOrder
         sectionVisibleInput = sectionVisible
         saverInput = screensaverOn
+        sceneInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getString("scene_override", "auto") ?: "auto"
+        wallpaperFxInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getBoolean("wallpaper_effects", true)
         windUnitInput = windUnitOverride
         pressureUnitInput = pressureUnitOverride
         precipUnitInput = precipUnitOverride
@@ -547,6 +554,11 @@ fun App(
 
     LaunchedEffect(Unit) {
         if (!(repository.effectiveProvider() == "pirate" && repository.apiKey().isBlank())) repository.refresh()
+    }
+
+    // Daily location-scene catalogue check (bundled copy is the fallback).
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { SceneCatalog.refreshRemote(appContext) } }
     }
 
     // Refresh on resume when we have no data yet or it's stale (>10 min), so
@@ -1960,6 +1972,37 @@ fun App(
                     OutlinedButton(onClick = { showScreensaver = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Preview screensaver")
                     }
+                    Text("Location scene", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Landmark silhouette in the Sky view (and wallpaper) for places with a scene. Automatic picks the nearest scene within its radius.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val sceneCatalog = remember { SceneCatalog.load(appContext) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = sceneInput == "auto", onClick = { sceneInput = "auto" }, label = { Text("Automatic") })
+                        FilterChip(selected = sceneInput == "none", onClick = { sceneInput = "none" }, label = { Text("None") })
+                        sceneCatalog.forEach { scene ->
+                            FilterChip(selected = sceneInput == scene.id, onClick = { sceneInput = scene.id },
+                                label = { Text(scene.name) })
+                        }
+                    }
+                    SettingsSwitchRow("Wallpaper effects", "Animated rain/snow/stars in the live weather wallpaper", wallpaperFxInput) { wallpaperFxInput = it }
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            val intent = Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                                putExtra(
+                                    android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                                    android.content.ComponentName(appContext, WeatherWallpaperService::class.java)
+                                )
+                            }
+                            appContext.startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(appContext, "Live wallpaper picker failed: ${it.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Set weather wallpaper")
+                    }
                     Text("Home sections", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Reorder with ↑ ↓; hide sections you don't use.",
@@ -2118,7 +2161,9 @@ fun App(
                                 .putString("pressure_unit_override", pressureUnitInput)
                                 .putString("precip_unit_override", precipUnitInput)
                                 .putBoolean("flat_layout", flatInput)
-                                .putBoolean("shaped_layout", shapedInput).apply()
+                                .putBoolean("shaped_layout", shapedInput)
+                                .putString("scene_override", sceneInput)
+                                .putBoolean("wallpaper_effects", wallpaperFxInput).apply()
                             com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(appContext)
                             settingsOpen = false
                             scope.launch { repository.refresh() }
@@ -2156,6 +2201,11 @@ private fun SkyViewScreen(data: WeatherData, placeLabel: String, onClose: () -> 
         onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val skyContext = LocalContext.current
+        val skyScene = remember(data.latitude, data.longitude) {
+            SceneCatalog.sceneFor(skyContext, data.latitude, data.longitude)
+        }
+        val sceneLayers = remember(skyScene) { skyScene?.let { ScenePainter.parsedLayers(it) } }
         Box(Modifier.fillMaxSize().clickable { onClose() }) {
             Canvas(Modifier.matchParentSize()) {
                 val icon = data.currently["icon"] ?: ""
@@ -2200,18 +2250,33 @@ private fun SkyViewScreen(data: WeatherData, placeLabel: String, onClose: () -> 
                     )
                 }
                 val landColor = if (night) Color(0xFF0A0F1E) else Color(0xFF22392B)
-                val land = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(0f, size.height)
-                    lineTo(0f, size.height * 0.86f)
-                    lineTo(size.width * 0.18f, size.height * 0.81f)
-                    lineTo(size.width * 0.38f, size.height * 0.85f)
-                    lineTo(size.width * 0.55f, size.height * 0.80f)
-                    lineTo(size.width * 0.74f, size.height * 0.84f)
-                    lineTo(size.width, size.height * 0.82f)
-                    lineTo(size.width, size.height)
-                    close()
+                if (!sceneLayers.isNullOrEmpty()) {
+                    // Location scene silhouette (Overcast scenes, MIT) anchored
+                    // to the bottom, replacing the generic hills.
+                    val sceneH = size.width * 140f / 360f
+                    val dy = size.height - sceneH
+                    sceneLayers.forEach { (path, alpha, _) ->
+                        withTransform({
+                            translate(0f, dy)
+                            scale(size.width / 360f, sceneH / 140f, pivot = Offset.Zero)
+                        }) {
+                            drawPath(path, landColor.copy(alpha = alpha))
+                        }
+                    }
+                } else {
+                    val land = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(0f, size.height)
+                        lineTo(0f, size.height * 0.86f)
+                        lineTo(size.width * 0.18f, size.height * 0.81f)
+                        lineTo(size.width * 0.38f, size.height * 0.85f)
+                        lineTo(size.width * 0.55f, size.height * 0.80f)
+                        lineTo(size.width * 0.74f, size.height * 0.84f)
+                        lineTo(size.width, size.height * 0.82f)
+                        lineTo(size.width, size.height)
+                        close()
+                    }
+                    drawPath(land, landColor)
                 }
-                drawPath(land, landColor)
             }
             WeatherEffectLayer(
                 icon = data.currently["icon"] ?: "",
@@ -2224,6 +2289,12 @@ private fun SkyViewScreen(data: WeatherData, placeLabel: String, onClose: () -> 
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(placeLabel, fontSize = 18.sp, color = Color.White.copy(alpha = 0.85f))
+                skyScene?.let { scene ->
+                    Text(
+                        "Scene: ${scene.name}" + scene.credit.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+                        fontSize = 12.sp, color = Color.White.copy(alpha = 0.55f)
+                    )
+                }
                 Text(
                     epochTime(System.currentTimeMillis() / 1000, "h:mm"),
                     fontFamily = TallTempFontFamily,

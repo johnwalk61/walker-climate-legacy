@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Walker Climate</string>
+    <string name="screensaver_description">Visualize current weather</string>
+    <string name="wallpaper_description">Live weather for where you are</string>
     <string name="widget_main_label">Walker Climate — Current</string>
     <string name="widget_hourly_label">Walker Climate — Hourly</string>
     <string name="widget_daily_label">Walker Climate — Daily</string>
