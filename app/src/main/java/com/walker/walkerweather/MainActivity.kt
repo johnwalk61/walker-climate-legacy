@@ -242,6 +242,19 @@ fun App(
     var previewHourInput by remember { mutableIntStateOf(7) }
     var alertMinSevInput by remember { mutableStateOf("all") }
     var persistentOn by remember { mutableStateOf(false) }
+    var eveningOn by remember { mutableStateOf(false) }
+    var eveningHourInput by remember { mutableIntStateOf(19) }
+    var quietOn by remember { mutableStateOf(false) }
+    var condFrostOn by remember { mutableStateOf(true) }
+    var condFrostLevel by remember { mutableIntStateOf(1) }
+    var condWindOn by remember { mutableStateOf(false) }
+    var condWindLevel by remember { mutableIntStateOf(1) }
+    var condUvOn by remember { mutableStateOf(false) }
+    var condUvLevel by remember { mutableIntStateOf(1) }
+    var condAqiOn by remember { mutableStateOf(false) }
+    var condAqiLevel by remember { mutableIntStateOf(1) }
+    var condPollenOn by remember { mutableStateOf(false) }
+    var condPollenLevel by remember { mutableIntStateOf(1) }
     var flatLayoutOn by remember {
         mutableStateOf(
             appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
@@ -380,6 +393,19 @@ fun App(
         previewHourInput = AutoRefresh.previewHour(appContext)
         alertMinSevInput = AutoRefresh.alertMinSeverity(appContext)
         persistentOn = AutoRefresh.persistentEnabled(appContext)
+        eveningOn = AutoRefresh.eveningEnabled(appContext)
+        eveningHourInput = AutoRefresh.eveningHour(appContext)
+        quietOn = AutoRefresh.quietTimeEnabled(appContext)
+        condFrostOn = AutoRefresh.conditionEnabled(appContext, "frost", true)
+        condFrostLevel = AutoRefresh.conditionLevel(appContext, "frost", 1)
+        condWindOn = AutoRefresh.conditionEnabled(appContext, "wind", false)
+        condWindLevel = AutoRefresh.conditionLevel(appContext, "wind", 1)
+        condUvOn = AutoRefresh.conditionEnabled(appContext, "uv", false)
+        condUvLevel = AutoRefresh.conditionLevel(appContext, "uv", 1)
+        condAqiOn = AutoRefresh.conditionEnabled(appContext, "aqi", false)
+        condAqiLevel = AutoRefresh.conditionLevel(appContext, "aqi", 1)
+        condPollenOn = AutoRefresh.conditionEnabled(appContext, "pollen", false)
+        condPollenLevel = AutoRefresh.conditionLevel(appContext, "pollen", 1)
         flatInput = flatLayoutOn
         sectionOrderInput = sectionOrder
         sectionVisibleInput = sectionVisible
@@ -1687,6 +1713,31 @@ fun App(
                             }
                         }
                     }
+                    SettingsSwitchRow("Evening summary", "Notable changes for tomorrow (much colder/warmer or wetter/drier) at the chosen time (needs auto-refresh on)", eveningOn) { eveningOn = it }
+                    if (eveningOn) {
+                        Text("Evening time", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(18 to "6 PM", 19 to "7 PM", 20 to "8 PM", 21 to "9 PM").forEach { (hour, label) ->
+                                FilterChip(
+                                    selected = eveningHourInput == hour,
+                                    onClick = { eveningHourInput = hour },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                    SettingsSwitchRow("Quiet time (23:00–07:00)", "Hold non-severe notifications overnight — they post in the morning; severe alerts still come through", quietOn) { quietOn = it }
+                    Text("Condition alerts", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Threshold alerts from the forecast itself (needs an auto-refresh interval above). Each fires at most once per day.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ConditionAlertRow("Frost ❄", "Lowest temperature in the next 14 hours", condFrostOn, { condFrostOn = it }, frostLevelLabels(unitsInput), condFrostLevel) { condFrostLevel = it }
+                    ConditionAlertRow("Strong gusts 💨", "Strongest gust in the next 12 hours", condWindOn, { condWindOn = it }, windLevelLabels(unitsInput), condWindLevel) { condWindLevel = it }
+                    ConditionAlertRow("High UV ☀", "Today's peak UV index", condUvOn, { condUvOn = it }, listOf("3", "6", "8"), condUvLevel) { condUvLevel = it }
+                    ConditionAlertRow("Poor air quality 🌫", "Today's AQI", condAqiOn, { condAqiOn = it }, listOf("51+", "101+", "151+"), condAqiLevel) { condAqiLevel = it }
+                    ConditionAlertRow("Pollen 🌼", "Today's top pollen count (grains/m³)", condPollenOn, { condPollenOn = it }, listOf("10+", "50+", "200+"), condPollenLevel) { condPollenLevel = it }
                     SettingsSwitchRow("Persistent notification", "Ongoing current-temp notification in the shade (needs auto-refresh on)", persistentOn) { persistentOn = it }
                     SettingsSwitchRow("Rain starting & stopping", "When rain is likely starting (3h) or ending soon (needs auto-refresh on)", rainOn) { on ->
                         rainOn = on
@@ -1834,6 +1885,19 @@ fun App(
                             AutoRefresh.setPreviewHour(appContext, previewHourInput)
                             AutoRefresh.setAlertMinSeverity(appContext, alertMinSevInput)
                             AutoRefresh.setPersistentEnabled(appContext, persistentOn)
+                            AutoRefresh.setEveningEnabled(appContext, eveningOn)
+                            AutoRefresh.setEveningHour(appContext, eveningHourInput)
+                            AutoRefresh.setQuietTimeEnabled(appContext, quietOn)
+                            AutoRefresh.setConditionEnabled(appContext, "frost", condFrostOn)
+                            AutoRefresh.setConditionLevel(appContext, "frost", condFrostLevel)
+                            AutoRefresh.setConditionEnabled(appContext, "wind", condWindOn)
+                            AutoRefresh.setConditionLevel(appContext, "wind", condWindLevel)
+                            AutoRefresh.setConditionEnabled(appContext, "uv", condUvOn)
+                            AutoRefresh.setConditionLevel(appContext, "uv", condUvLevel)
+                            AutoRefresh.setConditionEnabled(appContext, "aqi", condAqiOn)
+                            AutoRefresh.setConditionLevel(appContext, "aqi", condAqiLevel)
+                            AutoRefresh.setConditionEnabled(appContext, "pollen", condPollenOn)
+                            AutoRefresh.setConditionLevel(appContext, "pollen", condPollenLevel)
                             if (!persistentOn) PersistentWeatherNotification.clear(appContext)
                             iconStyle = iconStyleInput
                             flatLayoutOn = flatInput
@@ -3149,6 +3213,44 @@ private fun DetailRow(label: String, value: String) {
 }
 
 @Composable
+private fun ConditionAlertRow(
+    title: String, subtitle: String, enabled: Boolean, onEnabledChange: (Boolean) -> Unit,
+    levelLabels: List<String>, levelIndex: Int, onLevelChange: (Int) -> Unit
+) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = enabled, onCheckedChange = onEnabledChange)
+    }
+    if (enabled) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            levelLabels.forEachIndexed { idx, label ->
+                FilterChip(selected = levelIndex == idx, onClick = { onLevelChange(idx) }, label = { Text(label) })
+            }
+        }
+    }
+}
+
+/** Frost alert levels are canonical °C ([3, 0, -5, -10]); label them in display units. */
+private fun frostLevelLabels(units: String): List<String> =
+    listOf(3.0, 0.0, -5.0, -10.0).map { c ->
+        val v = if (units == "us") c * 9.0 / 5.0 + 32.0 else c
+        "≤ ${v.roundToInt()}°"
+    }
+
+/** Wind alert levels are canonical km/h ([40, 60, 80, 100]); label them in display units. */
+private fun windLevelLabels(units: String): List<String> =
+    listOf(40.0, 60.0, 80.0, 100.0).map { kph ->
+        when (units) {
+            "us", "uk2" -> "≥ ${(kph / 1.60934).roundToInt()} mph"
+            "ca" -> "≥ ${kph.roundToInt()} km/h"
+            else -> "≥ ${(kph / 3.6).roundToInt()} m/s"
+        }
+    }
+
+@Composable
 private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -3159,7 +3261,7 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
     }
 }
 
-private fun conditionDisplay(icon: String): Pair<String, String> = when (icon) {
+internal fun conditionDisplay(icon: String): Pair<String, String> = when (icon) {
     "clear-day" -> "☀️" to "Clear"
     "clear-night" -> "🌙" to "Clear"
     "partly-cloudy-day" -> "⛅" to "Partly cloudy"
