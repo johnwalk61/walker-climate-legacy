@@ -126,7 +126,7 @@ class FlipAnnounceService : Service(), SensorEventListener {
                 try {
                     // userInitiated bypasses the DND/face-down speech
                     // suppression — hearing this confirmation is the point.
-                    Speaker.speak(ctx, "Going dark.", userInitiated = true)
+                    Speaker.speak(ctx, "Going dark.", userInitiated = true, alarmStream = true)
                 } finally {
                     releaseWakeLock()
                 }
