@@ -198,7 +198,9 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         val maxStripHeight = (widgetSize.height - 106.dp).coerceAtLeast(48.dp)
                         val forecastHeight = if (showStrip) desiredStripHeight.coerceAtMost(maxStripHeight) else 0.dp
                         val forecastGap = if (showStrip) 6.dp else 0.dp
-                        val labelsReserve = 40.dp
+                        // Wide mode puts the condition line inside the hero row,
+                        // so it needs almost no reserve below it.
+                        val labelsReserve = if (isWide) 8.dp else 40.dp
                         val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - forecastGap).coerceAtLeast(36.dp)
                         val tempBitmap = remember(temp, widgetSize, bgMode) {
                             val density = context.resources.displayMetrics.density
