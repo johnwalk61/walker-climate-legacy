@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <queries>
         <package android:name="nodomain.freeyourgadget.gadgetbridge" />
         <intent>
@@ -172,7 +174,12 @@
         </service>
         <service
             android:name=".FlipAnnounceService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Detects the phone being flipped face down so it can announce when Flip to Shhh engages Do Not Disturb." />
+        </service>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="com.walker.walkerclimate.fileprovider"
