@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -239,6 +240,7 @@ fun App(
     val appContext = LocalContext.current
     val scope = rememberCoroutineScope()
     var settingsOpen by remember { mutableStateOf(false) }
+    var settingsPage by remember { mutableStateOf<String?>(null) }
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var updateDismissed by remember { mutableStateOf(false) }
     var lastUpdateCheck by remember { mutableLongStateOf(0L) }
@@ -487,6 +489,7 @@ fun App(
         pendingPlaceName = currentPlace
         placeSearchInput = ""
         placeResults = emptyList()
+        settingsPage = null
         settingsOpen = true
     }
 
@@ -1562,16 +1565,169 @@ fun App(
         UpdateAvailableDialog(appUpdate!!) { updateDismissed = true }
     }
 
+    BackHandler(enabled = settingsOpen) {
+        if (settingsPage != null) settingsPage = null else settingsOpen = false
+    }
+
     if (settingsOpen) {
-        AlertDialog(
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { settingsOpen = false },
-            title = { Text("Walker Climate settings") },
-            text = {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                val pageTitle = when (settingsPage) {
+                    "source" -> "Weather source"
+                    "ai" -> "AI advice"
+                    "location" -> "Location & places"
+                    "units" -> "Units & refresh"
+                    "notifications" -> "Notifications & voice"
+                    "display" -> "Display & layout"
+                    "home" -> "Home screen"
+                    "widgets" -> "Widgets"
+                    "backup" -> "Backup & updates"
+                    else -> "Walker Climate settings"
+                }
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            if (settingsPage != null) settingsPage = null else settingsOpen = false
+                        }) {
+                            Text(if (settingsPage != null) "←" else "✕", style = MaterialTheme.typography.headlineSmall)
+                        }
+                        Text(pageTitle, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    HorizontalDivider()
+                    Box(Modifier.weight(1f)) {
+                        key(settingsPage) {
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            when (settingsPage) {
+                                null -> {
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "source" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("🌐", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Weather source", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Data source: " + providerDisplayName(providerInput), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "ai" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("✨", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("AI advice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(AiWeather.displayName(aiProviderInput), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "location" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("📍", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Location & places", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(if (latInput.isBlank() || lonInput.isBlank()) "Not set" else "${latInput.trim()}, ${lonInput.trim()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "units" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("📏", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Units & refresh", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${unitsInput.uppercase()} · refresh " + if (intervalInput == 0) "off" else "${intervalInput} min", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "notifications" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("🔔", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Notifications & voice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(listOfNotNull(if (notifOn) "Alerts on" else "Alerts off", if (speakOn) "voice on" else null, if (quietOn) "quiet time" else null, if (flipAnnounceOn) "going dark" else null).joinToString(" \u00b7 "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "display" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("🎨", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Display & layout", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(listOfNotNull(when { shapedInput -> "Shaped"; flatInput -> "Flat"; else -> "Cards" }, if (systemFontInput) "system font" else null).joinToString(" \u00b7 "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "home" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("🏠", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Home screen", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${sectionOrderInput.size} sections \u00b7 ${detailOrderInput.size} details", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "widgets" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("🧩", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Widgets", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Background: $widgetBgInput \u00b7 strip: $widgetStripInput", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Card(
+                                        Modifier.fillMaxWidth().clickable { settingsPage = "backup" }
+                                    ) {
+                                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("💾", fontSize = 22.sp)
+                                            Spacer(Modifier.width(14.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Backup & updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Export / import settings", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                "source" -> {
+OutlinedTextField(
                         apiKeyInput, { apiKeyInput = it },
                         label = { Text("Pirate Weather API key") },
                         placeholder = { Text("Enter your API key") },
@@ -1698,7 +1854,9 @@ fun App(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Text("AI advice (optional)", style = MaterialTheme.typography.titleSmall)
+                                }
+                                "ai" -> {
+Text("AI advice (optional)", style = MaterialTheme.typography.titleSmall)
                     LaunchedEffect(aiProviderInput) {
                         if (aiProviderInput == "ondevice") {
                             aiOnDeviceOk = OnDeviceAi.isSupported()
@@ -1759,7 +1917,9 @@ fun App(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                }
+                                "location" -> {
+Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             latInput, { latInput = it; pendingPlaceName = "" },
                             label = { Text("Latitude") },
@@ -1865,7 +2025,34 @@ fun App(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Save current coordinates as a place") }
-                    Text("Units", style = MaterialTheme.typography.titleSmall)
+
+Text("Search engine", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("google" to "Google", "bing" to "Bing", "duckduckgo" to "DuckDuckGo").forEach { (value, label) ->
+                            FilterChip(selected = searchEngineInput == value, onClick = { searchEngineInput = value }, label = { Text(label) })
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        val query = currentPlace.ifBlank { placeLabel }
+                            .ifBlank { "${latInput.trim()}, ${lonInput.trim()}" }
+                        val base = when (searchEngineInput) {
+                            "bing" -> "https://www.bing.com/search?q="
+                            "duckduckgo" -> "https://duckduckgo.com/?q="
+                            else -> "https://www.google.com/search?q="
+                        }
+                        val url = base + java.net.URLEncoder.encode("$query weather", "UTF-8")
+                        runCatching {
+                            appContext.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }.onFailure {
+                            Toast.makeText(appContext, "No browser found", Toast.LENGTH_LONG).show()
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Search current place on the web")
+                    }
+                                }
+                                "units" -> {
+Text("Units", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("si" to "°C · m/s", "us" to "°F · mph", "ca" to "°C · km/h", "uk2" to "°C · mph").forEach { (value, label) ->
                             FilterChip(selected = unitsInput == value, onClick = { unitsInput = value }, label = { Text(label) })
@@ -1895,7 +2082,9 @@ fun App(
                             FilterChip(selected = intervalInput == value, onClick = { intervalInput = value }, label = { Text(label) })
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                }
+                                "notifications" -> {
+Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Alert notifications", style = MaterialTheme.typography.bodyLarge)
                             Text(
@@ -1988,10 +2177,9 @@ fun App(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Test voice") }
-                    OutlinedButton(onClick = { checkForUpdates() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Check for updates")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                }
+                                "display" -> {
+Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Dark theme", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         Switch(checked = darkTheme, onCheckedChange = { onDarkThemeChange(it) })
                     }
@@ -2002,7 +2190,8 @@ fun App(
                     OutlinedButton(onClick = { showScreensaver = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Preview screensaver")
                     }
-                    Text("Location scene", style = MaterialTheme.typography.titleSmall)
+
+Text("Location scene", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Landmark silhouette in the Sky view (and wallpaper) for places with a scene. Automatic picks the nearest scene within its radius.",
                         style = MaterialTheme.typography.bodySmall,
@@ -2017,31 +2206,8 @@ fun App(
                                 label = { Text(scene.name) })
                         }
                     }
-                    Text("Search engine", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("google" to "Google", "bing" to "Bing", "duckduckgo" to "DuckDuckGo").forEach { (value, label) ->
-                            FilterChip(selected = searchEngineInput == value, onClick = { searchEngineInput = value }, label = { Text(label) })
-                        }
-                    }
-                    OutlinedButton(onClick = {
-                        val query = currentPlace.ifBlank { placeLabel }
-                            .ifBlank { "${latInput.trim()}, ${lonInput.trim()}" }
-                        val base = when (searchEngineInput) {
-                            "bing" -> "https://www.bing.com/search?q="
-                            "duckduckgo" -> "https://duckduckgo.com/?q="
-                            else -> "https://www.google.com/search?q="
-                        }
-                        val url = base + java.net.URLEncoder.encode("$query weather", "UTF-8")
-                        runCatching {
-                            appContext.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }.onFailure {
-                            Toast.makeText(appContext, "No browser found", Toast.LENGTH_LONG).show()
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Search current place on the web")
-                    }
-                    SettingsSwitchRow("Wallpaper effects", "Animated rain/snow/stars in the live weather wallpaper", wallpaperFxInput) { wallpaperFxInput = it }
+
+SettingsSwitchRow("Wallpaper effects", "Animated rain/snow/stars in the live weather wallpaper", wallpaperFxInput) { wallpaperFxInput = it }
                     SettingsSwitchRow("Weather haptics", "Feel rain drops, hail ticks and thunder rumbles in the animated effects", weatherHapticsInput) { weatherHapticsInput = it }
                     OutlinedButton(onClick = {
                         runCatching {
@@ -2058,7 +2224,32 @@ fun App(
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text("Set weather wallpaper")
                     }
-                    Text("Detail order", style = MaterialTheme.typography.titleSmall)
+
+Text("Weather icons", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("emoji" to "😀 Emoji", "drawn" to "✏️ Drawn", "symbols" to "☀ Symbols", "none" to "None").forEach { (value, label) ->
+                            FilterChip(selected = iconStyleInput == value, onClick = { iconStyleInput = value }, label = { Text(label) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("clear-day", "cloudy", "rain", "snow").forEach { sample ->
+                            WeatherGlyph(icon = sample, style = iconStyleInput, size = 28.dp)
+                        }
+                        Text("Samples", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+Text("Icon pack", style = MaterialTheme.typography.titleSmall)
+                    SettingsSwitchRow("Use custom icon pack", "Images from an imported .zip named by condition (rain.png, clear-day.webp, …)", iconPackInput) { iconPackInput = it }
+                    OutlinedButton(
+                        onClick = { iconPackLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("🎨 Import icon pack (.zip)") }
+                    if (iconPackStatus.isNotBlank()) {
+                        Text(iconPackStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                                }
+                                "home" -> {
+Text("Detail order", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Reorder the current-conditions details with ↑ ↓ (applies to Flat/Cards rows and Shaped tiles).",
                         style = MaterialTheme.typography.bodySmall,
@@ -2117,19 +2308,9 @@ fun App(
                             }) { Text("↓") }
                         }
                     }
-                    Text("Weather icons", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("emoji" to "😀 Emoji", "drawn" to "✏️ Drawn", "symbols" to "☀ Symbols", "none" to "None").forEach { (value, label) ->
-                            FilterChip(selected = iconStyleInput == value, onClick = { iconStyleInput = value }, label = { Text(label) })
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf("clear-day", "cloudy", "rain", "snow").forEach { sample ->
-                            WeatherGlyph(icon = sample, style = iconStyleInput, size = 28.dp)
-                        }
-                        Text("Samples", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text("Widget background", style = MaterialTheme.typography.titleSmall)
+                                }
+                                "widgets" -> {
+Text("Widget background", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "theme" to "Theme", "sky" to "Sky", "dark" to "Dark",
@@ -2149,16 +2330,9 @@ fun App(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text("Icon pack", style = MaterialTheme.typography.titleSmall)
-                    SettingsSwitchRow("Use custom icon pack", "Images from an imported .zip named by condition (rain.png, clear-day.webp, …)", iconPackInput) { iconPackInput = it }
-                    OutlinedButton(
-                        onClick = { iconPackLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("🎨 Import icon pack (.zip)") }
-                    if (iconPackStatus.isNotBlank()) {
-                        Text(iconPackStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text("Backup & restore", style = MaterialTheme.typography.titleSmall)
+                                }
+                                "backup" -> {
+Text("Backup & restore", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Export all settings (including API keys) to a JSON file, or restore from one.",
                         style = MaterialTheme.typography.bodySmall,
@@ -2177,10 +2351,23 @@ fun App(
                     if (settingsError.isNotBlank()) {
                         Text(settingsError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
+                    OutlinedButton(onClick = { checkForUpdates() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Check for updates")
+                    }
+                                }
+                            }
+                        }
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { settingsOpen = false }) { Text("Cancel") }
+                        Spacer(Modifier.width(12.dp))
+                        Button(onClick = {
                     val lat = latInput.trim().toDoubleOrNull()
                     val lon = lonInput.trim().toDoubleOrNull()
                     when {
@@ -2259,10 +2446,12 @@ fun App(
                             scope.launch { repository.refresh() }
                         }
                     }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { settingsOpen = false }) { Text("Cancel") } }
-        )
+                
+                        }) { Text("Save") }
+                    }
+                }
+            }
+        }
     }
 }
 
