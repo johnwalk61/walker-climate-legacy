@@ -118,7 +118,10 @@ object WeatherApi {
     const val CACHE_KEY = "snapshot"
     const val CACHE_AT = "fetched_at"
 
-    fun fetchRaw(apiKey: String, latitude: String, longitude: String, units: String, provider: String = "pirate", owmKey: String = "", omModel: String = ""): String {
+    fun fetchRaw(apiKey: String, latitude: String, longitude: String, units: String, provider: String = "pirate", owmKey: String = "", omModel: String = "", providerKey: String = ""): String {
+        if (ExtraProviders.isExtra(provider)) {
+            return ExtraProviders.fetch(provider, latitude, longitude, units, providerKey)
+        }
         val url = if (provider == "metnorway") {
             "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=$latitude&lon=$longitude"
         } else if (provider == "openweather") {
@@ -938,6 +941,23 @@ object WeatherApi {
         null
     }
 
+    /** Merge official warnings into alert-less sources: MET Norway for
+     *  Open-Meteo/MET Norway, otherwise the FOSS Public Alert Server (KDE CAP). */
+    fun mergeFallbackAlerts(data: WeatherData, provider: String, latStr: String, lonStr: String): WeatherData {
+        if (data.alerts.isNotEmpty()) return data
+        val la = latStr.toDoubleOrNull() ?: return data
+        val lo = lonStr.toDoubleOrNull() ?: return data
+        if (provider == "openmeteo" || provider == "metnorway") {
+            val met = runCatching { fetchMetAlerts(la, lo) }.getOrDefault(emptyList())
+            if (met.isNotEmpty()) return data.copy(alerts = met)
+        }
+        if (provider in setOf("openmeteo", "metnorway", "tomorrow", "weatherchannel", "yandex", "imgw")) {
+            val kde = runCatching { PublicAlerts.fetch(la, lo) }.getOrDefault(emptyList())
+            if (kde.isNotEmpty()) return data.copy(alerts = kde)
+        }
+        return data
+    }
+
     fun alertFingerprint(data: WeatherData): String =
         data.alerts.joinToString("|") { "${it.title}|${it.startEpoch}|${it.endEpoch}" }
 
@@ -1034,6 +1054,13 @@ class WeatherRepository(context: Context) {
 
     fun apiKey(): String = securePrefs.getString("api_key", "") ?: ""
     fun owmKey(): String = securePrefs.getString("owm_key", "") ?: ""
+
+    /** Generic per-provider key slot for the extra providers. */
+    fun providerKeyFor(provider: String): String = when (provider) {
+        "pirate" -> apiKey()
+        "openweather" -> owmKey()
+        else -> securePrefs.getString("provider_key_$provider", "") ?: ""
+    }
     fun geminiKey(): String = securePrefs.getString("gemini_key", "") ?: ""
     fun latitude(): String = securePrefs.getString("latitude", "") ?: ""
     fun longitude(): String = securePrefs.getString("longitude", "") ?: ""
@@ -1044,10 +1071,11 @@ class WeatherRepository(context: Context) {
     fun effectiveProvider(): String = when {
         provider() == "pirate" && apiKey().isBlank() -> "openmeteo"
         provider() == "openweather" && owmKey().isBlank() -> "openmeteo"
+        ExtraProviders.keyRequired(provider()) && providerKeyFor(provider()).isBlank() -> "openmeteo"
         else -> provider()
     }
 
-    fun saveSettings(apiKey: String, latitude: String, longitude: String, units: String, provider: String = provider(), owmKey: String? = null, geminiKey: String? = null) {
+    fun saveSettings(apiKey: String, latitude: String, longitude: String, units: String, provider: String = provider(), owmKey: String? = null, geminiKey: String? = null, providerKey: String? = null) {
         securePrefs.edit()
             .putString("api_key", apiKey.trim())
             .putString("latitude", latitude.trim())
@@ -1060,6 +1088,9 @@ class WeatherRepository(context: Context) {
         }
         if (geminiKey != null) {
             securePrefs.edit().putString("gemini_key", geminiKey.trim()).apply()
+        }
+        if (providerKey != null) {
+            securePrefs.edit().putString("provider_key_$provider", providerKey.trim()).apply()
         }
     }
 
@@ -1105,21 +1136,15 @@ class WeatherRepository(context: Context) {
                 WeatherApi.fetchRaw(
                     key, lat, lon, units(), provider, owmKey(),
                     appContext.getSharedPreferences("walker_weather_prefs", android.content.Context.MODE_PRIVATE)
-                        .getString("openmeteo_model", "") ?: ""
+                        .getString("openmeteo_model", "") ?: "",
+                    providerKeyFor(provider)
                 )
             }
             val parsedData = withContext(Dispatchers.IO) { WeatherApi.parse(raw, units()) }
-            // Sources without built-in alerts (Open-Meteo/MET Norway) get
-            // official MET Norway warnings merged in when available.
-            val data = if (parsedData.alerts.isEmpty() && (provider == "openmeteo" || provider == "metnorway")) {
-                val la = lat.toDoubleOrNull()
-                val lo = lon.toDoubleOrNull()
-                val metAlerts = if (la == null || lo == null) emptyList() else withContext(Dispatchers.IO) {
-                    runCatching { WeatherApi.fetchMetAlerts(la, lo) }.getOrDefault(emptyList())
-                }
-                if (metAlerts.isEmpty()) parsedData else parsedData.copy(alerts = metAlerts)
-            } else {
-                parsedData
+            // Sources without built-in alerts get official warnings merged in
+            // (MET Norway for Open-Meteo/MET Norway, else the KDE alert server).
+            val data = withContext(Dispatchers.IO) {
+                WeatherApi.mergeFallbackAlerts(parsedData, provider, lat, lon)
             }
             WeatherApi.saveCache(appContext, raw)
             com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(appContext)
@@ -1149,7 +1174,8 @@ class WeatherRepository(context: Context) {
                         val altRaw = WeatherApi.fetchRaw(
                             key, lat, lon, units(), altProvider, owmKey(),
                             appContext.getSharedPreferences("walker_weather_prefs", android.content.Context.MODE_PRIVATE)
-                                .getString("openmeteo_model", "") ?: ""
+                                .getString("openmeteo_model", "") ?: "",
+                            providerKeyFor(altProvider)
                         )
                         val altTemp = WeatherApi.parse(altRaw, units()).currently["temperature"]?.toDoubleOrNull()
                         val label = if (altProvider == "pirate") "Pirate" else "Open-Meteo"

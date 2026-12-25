@@ -219,6 +219,7 @@ fun App(
     // Settings form state (loaded from prefs each time the dialog opens).
     var apiKeyInput by remember { mutableStateOf("") }
     var owmKeyInput by remember { mutableStateOf("") }
+    var providerKeyInput by remember { mutableStateOf("") }
     var latInput by remember { mutableStateOf("") }
     var lonInput by remember { mutableStateOf("") }
     var unitsInput by remember { mutableStateOf("si") }
@@ -378,6 +379,7 @@ fun App(
         lonInput = repository.longitude()
         unitsInput = repository.units()
         providerInput = repository.provider()
+        providerKeyInput = repository.providerKeyFor(providerInput)
         intervalInput = AutoRefresh.intervalMinutes(appContext)
         notifOn = AutoRefresh.notificationsEnabled(appContext)
         speakOn = AutoRefresh.speakEnabled(appContext)
@@ -1146,7 +1148,7 @@ fun App(
                     }
 
                     Text(
-                        (when (repository.effectiveProvider()) { "openmeteo" -> "Data: Open-Meteo"; "metnorway" -> "Data: MET Norway"; "openweather" -> "Data: OpenWeatherMap"; else -> "Data: Pirate Weather API" }) +
+                        ("Data: " + providerDisplayName(repository.effectiveProvider())) +
                             (state.fetchedAt?.let { " · updated ${formatClock(it)}" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1452,8 +1454,23 @@ fun App(
                     )
                     Text("Forecast provider", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("pirate" to "Pirate Weather", "openmeteo" to "Open-Meteo (no key)", "metnorway" to "MET Norway (no key)", "openweather" to "OpenWeatherMap").forEach { (value, label) ->
-                            FilterChip(selected = providerInput == value, onClick = { providerInput = value }, label = { Text(label) })
+                        listOf(
+                            "pirate" to "Pirate Weather",
+                            "openmeteo" to "Open-Meteo (no key)",
+                            "metnorway" to "MET Norway (no key)",
+                            "openweather" to "OpenWeatherMap",
+                            "tomorrow" to "Tomorrow.io",
+                            "visualcrossing" to "Visual Crossing",
+                            "weatherapi" to "WeatherAPI.com",
+                            "weatherchannel" to "The Weather Channel",
+                            "yandex" to "Yandex",
+                            "nws" to "US NWS (no key)",
+                            "imgw" to "IMGW-PIB (no key)"
+                        ).forEach { (value, label) ->
+                            FilterChip(selected = providerInput == value, onClick = {
+                                providerInput = value
+                                providerKeyInput = repository.providerKeyFor(value)
+                            }, label = { Text(label) })
                         }
                     }
                     if (providerInput == "pirate" && apiKeyInput.isBlank()) {
@@ -1511,6 +1528,40 @@ fun App(
                         )
                         Text(
                             "Get a key at openweathermap.org (OneCall 3.0) — stored only on this device (encrypted). Alerts included.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (ExtraProviders.keyRequired(providerInput)) {
+                        OutlinedTextField(
+                            providerKeyInput, { providerKeyInput = it },
+                            label = { Text("${providerDisplayName(providerInput)} API key") },
+                            placeholder = { Text("Stored only on this device (encrypted)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Text(
+                            providerKeyHelp(providerInput),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (providerKeyInput.isBlank()) {
+                            Text(
+                                "No key saved — Open-Meteo will be used until you add one.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    } else if (providerInput == "nws") {
+                        Text(
+                            "US National Weather Service needs no key and only covers the United States. Daily highs/lows are derived from its day/night periods; alerts included.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (providerInput == "imgw") {
+                        Text(
+                            "IMGW-PIB needs no key: Open-Meteo forecast with live Polish station measurements and official warnings. Poland only.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1669,7 +1720,7 @@ fun App(
                         Column(Modifier.weight(1f)) {
                             Text("Alert notifications", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                if (providerInput == "openmeteo" || providerInput == "metnorway") "New weather alerts — via MET Norway warnings for Open-Meteo/MET Norway (needs an auto-refresh interval above)" else "New weather alerts (needs an auto-refresh interval above)",
+                                if (providerInput in setOf("openmeteo", "metnorway", "tomorrow", "weatherchannel", "yandex", "imgw")) "New weather alerts — official warnings are merged in for sources without their own alerts (needs an auto-refresh interval above)" else "New weather alerts (needs an auto-refresh interval above)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1869,7 +1920,7 @@ fun App(
                         lat == null || lat !in -90.0..90.0 -> settingsError = "Latitude must be between -90 and 90."
                         lon == null || lon !in -180.0..180.0 -> settingsError = "Longitude must be between -180 and 180."
                         else -> {
-                            repository.saveSettings(apiKeyInput, latInput, lonInput, unitsInput, providerInput, owmKeyInput, geminiKeyInput)
+                            repository.saveSettings(apiKeyInput, latInput, lonInput, unitsInput, providerInput, owmKeyInput, geminiKeyInput, providerKeyInput)
                             appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit()
                                 .putString("openmeteo_model", omModelInput)
                                 .putBoolean("icon_pack_enabled", iconPackInput)
@@ -3337,6 +3388,29 @@ private fun ConditionAlertRow(
             }
         }
     }
+}
+
+internal fun providerDisplayName(provider: String): String = when (provider) {
+    "openmeteo" -> "Open-Meteo"
+    "metnorway" -> "MET Norway"
+    "openweather" -> "OpenWeatherMap"
+    "tomorrow" -> "Tomorrow.io"
+    "visualcrossing" -> "Visual Crossing"
+    "weatherapi" -> "WeatherAPI.com"
+    "weatherchannel" -> "The Weather Channel"
+    "yandex" -> "Yandex Weather"
+    "nws" -> "US National Weather Service"
+    "imgw" -> "IMGW-PIB + Open-Meteo"
+    else -> "Pirate Weather API"
+}
+
+private fun providerKeyHelp(provider: String): String = when (provider) {
+    "tomorrow" -> "Get a free key at tomorrow.io — stored only on this device (encrypted). Official warnings are merged in from the KDE alert server."
+    "visualcrossing" -> "Get a key at visualcrossing.com — stored only on this device (encrypted). Alerts included."
+    "weatherapi" -> "Get a free key at weatherapi.com — stored only on this device (encrypted). Alerts included."
+    "weatherchannel" -> "Weather Company key (e.g. a personal-weather-station key from wunderground.com) — stored only on this device (encrypted). Station-owner keys may only cover the daily forecast; current/hourly fill in when included. Official warnings are merged in from the KDE alert server."
+    "yandex" -> "Free key for personal, non-commercial use at yandex.ru/weather — stored only on this device (encrypted). Today/tomorrow only, ~30 requests/day, no humidity/pressure. Yandex requires its attribution: weather data by Yandex Weather."
+    else -> "Stored only on this device (encrypted)."
 }
 
 /** Frost alert levels are canonical °C ([3, 0, -5, -10]); label them in display units. */

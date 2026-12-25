@@ -259,26 +259,20 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
             val units = securePrefs.getString("units", "si") ?: "si"
             val storedProvider = securePrefs.getString("provider", "pirate") ?: "pirate"
             val owmKey = securePrefs.getString("owm_key", "") ?: ""
+            val providerKey = securePrefs.getString("provider_key_$storedProvider", "") ?: ""
             val provider = when {
                 storedProvider == "pirate" && apiKey.isBlank() -> "openmeteo"
                 storedProvider == "openweather" && owmKey.isBlank() -> "openmeteo"
+                ExtraProviders.keyRequired(storedProvider) && providerKey.isBlank() -> "openmeteo"
                 else -> storedProvider
             }
             if ((provider == "pirate" && apiKey.isBlank()) || (provider == "openweather" && owmKey.isBlank()) || lat.isBlank() || lon.isBlank()) return@withContext Result.success()
 
             val omModel = ctx.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
                 .getString("openmeteo_model", "") ?: ""
-            val raw = WeatherApi.fetchRaw(apiKey, lat, lon, units, provider, owmKey, omModel)
+            val raw = WeatherApi.fetchRaw(apiKey, lat, lon, units, provider, owmKey, omModel, providerKey)
             val parsed = WeatherApi.parse(raw, units)
-            val data = if (parsed.alerts.isEmpty() && (provider == "openmeteo" || provider == "metnorway")) {
-                val la = lat.toDoubleOrNull()
-                val lo = lon.toDoubleOrNull()
-                val metAlerts = if (la == null || lo == null) emptyList() else
-                    runCatching { WeatherApi.fetchMetAlerts(la, lo) }.getOrDefault(emptyList())
-                if (metAlerts.isEmpty()) parsed else parsed.copy(alerts = metAlerts)
-            } else {
-                parsed
-            }
+            val data = WeatherApi.mergeFallbackAlerts(parsed, provider, lat, lon)
             WeatherApi.saveCache(ctx, raw)
             com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(ctx)
             if (AutoRefresh.persistentEnabled(ctx)) {

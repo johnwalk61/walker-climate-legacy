@@ -14,6 +14,13 @@ import org.json.JSONObject
  *  location from the encrypted store) as a single JSON file. */
 object SettingsBackup {
 
+    private val SECURE_KEYS = listOf(
+        "api_key", "owm_key", "gemini_key", "latitude", "longitude", "units", "provider",
+        "provider_key_tomorrow", "provider_key_visualcrossing", "provider_key_weatherapi",
+        "provider_key_weatherchannel", "provider_key_yandex", "ai_provider", "ai_api_key",
+        "ai_model", "ai_base_url"
+    )
+
     private fun securePrefs(context: Context): SharedPreferences =
         EncryptedSharedPreferences.create(
             "walker_weather_secure",
@@ -79,7 +86,7 @@ object SettingsBackup {
             )
             val secure = securePrefs(context)
             val secureObj = JSONObject()
-            listOf("api_key", "owm_key", "gemini_key", "latitude", "longitude", "units", "provider")
+            SECURE_KEYS
                 .forEach { key -> secure.getString(key, "")?.let { secureObj.put(key, it) } }
             root.put("secure", secureObj)
             context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -106,7 +113,7 @@ object SettingsBackup {
             }
             root.optJSONObject("secure")?.let { secureObj ->
                 val editor = securePrefs(context).edit()
-                listOf("api_key", "owm_key", "gemini_key", "latitude", "longitude", "units", "provider")
+                SECURE_KEYS
                     .forEach { key ->
                         if (secureObj.has(key)) editor.putString(key, secureObj.optString(key))
                     }
