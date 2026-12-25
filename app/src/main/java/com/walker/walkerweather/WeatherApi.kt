@@ -143,7 +143,7 @@ object WeatherApi {
             connectTimeout = 15_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", if (provider == "metnorway") "WalkerClimate/1.28 Android (github.com/johnwalk61)" else "WalkerWeather (Android)")
+            setRequestProperty("User-Agent", if (provider == "metnorway") "WalkerClimate Android (github.com/johnwalk61)" else "WalkerWeather (Android)")
         }
         val code = connection.responseCode
         if (code !in 200..299) {

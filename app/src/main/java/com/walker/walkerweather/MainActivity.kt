@@ -1943,35 +1943,48 @@ private const val PROGRESSIVE_BLUR_AGSL = """
 uniform shader content;
 uniform float maxRadius;
 uniform float size_h;
-vec4 eval(vec2 p) {
+half4 main(float2 p) {
   float t = clamp(p.y / size_h, 0.0, 1.0);
   float r = maxRadius * t;
-  vec4 s = content.eval(p);
-  s += content.eval(p + vec2(r, 0.0));
-  s += content.eval(p - vec2(r, 0.0));
-  s += content.eval(p + vec2(0.0, r));
-  s += content.eval(p - vec2(0.0, r));
-  s += content.eval(p + vec2(r * 0.7, r * 0.7));
-  s += content.eval(p - vec2(r * 0.7, r * 0.7));
-  s += content.eval(p + vec2(r * 0.7, -r * 0.7));
-  s += content.eval(p - vec2(r * 0.7, -r * 0.7));
+  half4 s = content.eval(p);
+  s += content.eval(p + float2(r, 0.0));
+  s += content.eval(p - float2(r, 0.0));
+  s += content.eval(p + float2(0.0, r));
+  s += content.eval(p - float2(0.0, r));
+  s += content.eval(p + float2(r * 0.7, r * 0.7));
+  s += content.eval(p - float2(r * 0.7, r * 0.7));
+  s += content.eval(p + float2(r * 0.7, -r * 0.7));
+  s += content.eval(p - float2(r * 0.7, -r * 0.7));
   return s / 9.0;
 }
 """
 
 /** Blur that strengthens from top (sharp) to bottom (max radius), via an
- *  AGSL runtime shader on API 33+; uniform blur fallback below that. */
+ *  AGSL runtime shader on API 33+; uniform blur fallback below that.
+ *  The shader/effect are created once (remembered) — creating a
+ *  RuntimeShader per frame in the graphicsLayer block compiles a shader
+ *  every draw, which crashed v1.28 on startup. Any failure falls back to
+ *  a plain uniform blur, and radius 0 (at rest) skips the effect entirely. */
+@Composable
 private fun Modifier.progressiveBlur(maxRadius: androidx.compose.ui.unit.Dp): Modifier {
-    if (android.os.Build.VERSION.SDK_INT < 33) {
-        return this.blur(radius = maxRadius)
+    if (android.os.Build.VERSION.SDK_INT < 33 || maxRadius == 0.dp) {
+        return if (maxRadius == 0.dp) this else this.blur(radius = maxRadius)
     }
+    val shaderAndEffect = remember {
+        runCatching {
+            val shader = android.graphics.RuntimeShader(PROGRESSIVE_BLUR_AGSL)
+            val effect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+            shader to effect
+        }.getOrNull()
+    } ?: return this.blur(radius = maxRadius)
+    val (shader, effect) = shaderAndEffect
     return this.then(
         Modifier.graphicsLayer {
-            val shader = android.graphics.RuntimeShader(PROGRESSIVE_BLUR_AGSL).apply {
-                setFloatUniform("maxRadius", maxRadius.toPx())
-                setFloatUniform("size_h", size.height.toFloat())
+            runCatching {
+                shader.setFloatUniform("maxRadius", maxRadius.toPx())
+                shader.setFloatUniform("size_h", size.height.toFloat().coerceAtLeast(1f))
             }
-            renderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+            renderEffect = effect
         }
     )
 }
