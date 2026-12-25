@@ -75,6 +75,9 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -256,6 +259,7 @@ fun App(
     var saverInput by remember { mutableStateOf(false) }
     var showScreensaver by remember { mutableStateOf(false) }
     var showSkyView by remember { mutableStateOf(false) }
+    var topBarMenuOpen by remember { mutableStateOf(false) }
     var showAskDialog by remember { mutableStateOf(false) }
     var askQuestion by remember { mutableStateOf("") }
     var askAnswer by remember { mutableStateOf<String?>(null) }
@@ -615,19 +619,60 @@ fun App(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Walker Climate") },
+                // One line, ellipsized: never let the title squeeze into a
+                // letter-per-line column when the actions need the width
+                // (the v1.28 Sky/Ask text buttons did exactly that).
+                title = {
+                    Text(
+                        "Walker Climate",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 actions = {
-                    TextButton(enabled = state.data != null, onClick = { showSkyView = true }) { Text("🌌 Sky") }
-                    if (repository.geminiKey().isNotBlank()) {
-                        TextButton(onClick = { showAskDialog = true }) { Text("✨ Ask") }
-                    }
-                    TextButton(enabled = state.data != null, onClick = { shareWeather() }) { Text("↗ Share") }
                     TextButton(
                         enabled = !state.loading && !(repository.effectiveProvider() == "pirate" && repository.apiKey().isBlank()),
                         onClick = { scope.launch { repository.refresh() } }
                     ) { Text("⟳ Update") }
                     IconButton(onClick = { openSettings() }) {
-                        Text("⚙", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "⚙",
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.semantics { contentDescription = "Settings" }
+                        )
+                    }
+                    // Secondary actions live in the overflow menu: as labelled
+                    // text buttons they took the whole bar and crushed the title.
+                    Box {
+                        IconButton(onClick = { topBarMenuOpen = true }) {
+                            Text(
+                                "⋮",
+                                style = MaterialTheme.typography.headlineSmall,
+                                modifier = Modifier.semantics { contentDescription = "More actions" }
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = topBarMenuOpen,
+                            onDismissRequest = { topBarMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("🌌 Sky") },
+                                enabled = state.data != null,
+                                onClick = { topBarMenuOpen = false; showSkyView = true }
+                            )
+                            if (repository.geminiKey().isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("✨ Ask") },
+                                    onClick = { topBarMenuOpen = false; showAskDialog = true }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("↗ Share") },
+                                enabled = state.data != null,
+                                onClick = { topBarMenuOpen = false; shareWeather() }
+                            )
+                        }
                     }
                 }
             )
