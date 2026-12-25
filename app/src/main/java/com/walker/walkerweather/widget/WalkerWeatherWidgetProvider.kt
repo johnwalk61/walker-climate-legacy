@@ -41,6 +41,7 @@ object WalkerWeatherWidgetProvider {
             updateReceiver(WalkerWeatherPillWidgetReceiver::class.java, WalkerWeatherPillWidget(), "Pill")
             updateReceiver(WalkerWeatherNowcastWidgetReceiver::class.java, WalkerWeatherNowcastWidget(), "Nowcast")
             updateReceiver(WalkerWeatherAqiWidgetReceiver::class.java, WalkerWeatherAqiWidget(), "AQI")
+            updateReceiver(WalkerWeatherAnimatedWidgetReceiver::class.java, WalkerWeatherAnimatedWidget(), "Animated")
         }
     }
 }

@@ -196,12 +196,14 @@ class MainActivity : ComponentActivity() {
         // Re-establish the wide-widget clock ticker if a wide main widget is placed.
         com.walker.walkerweather.widget.WidgetTimeScheduler.scheduleIfWide(this)
         val preferences = getSharedPreferences("walker_weather_preferences", MODE_PRIVATE)
+        val displayPrefs = getSharedPreferences("walker_weather_prefs", MODE_PRIVATE)
         setContent {
             val systemDark = isSystemInDarkTheme()
             var darkTheme by remember { mutableStateOf(preferences.getBoolean("dark_theme", systemDark)) }
+            var useSystemFont by remember { mutableStateOf(displayPrefs.getBoolean("use_system_font", false)) }
             MaterialTheme(
                 colorScheme = if (darkTheme) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this),
-                typography = AppTypography
+                typography = if (useSystemFont) Typography() else AppTypography
             ) {
                 App(
                     repository = repository,
@@ -211,6 +213,10 @@ class MainActivity : ComponentActivity() {
                         darkTheme = enabled
                         preferences.edit().putBoolean("dark_theme", enabled).apply()
                         com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(this)
+                    },
+                    onSystemFontChange = { enabled ->
+                        useSystemFont = enabled
+                        displayPrefs.edit().putBoolean("use_system_font", enabled).apply()
                     }
                 )
             }
@@ -224,6 +230,7 @@ fun App(
     repository: WeatherRepository,
     darkTheme: Boolean,
     onDarkThemeChange: (Boolean) -> Unit,
+    onSystemFontChange: (Boolean) -> Unit = {},
     initialSection: String? = null
 ) {
     val state by repository.state.collectAsState()
@@ -293,9 +300,14 @@ fun App(
         )
     }
     var shapedInput by remember { mutableStateOf(false) }
+    var systemFontInput by remember { mutableStateOf(false) }
+    var weatherHapticsInput by remember { mutableStateOf(false) }
+    var searchEngineInput by remember { mutableStateOf("google") }
     var sectionOrder by remember { mutableStateOf(loadSectionOrder(appContext)) }
     var sectionVisible by remember { mutableStateOf(loadSectionVisibility(appContext)) }
     var sectionOrderInput by remember { mutableStateOf(sectionOrder) }
+    var detailOrder by remember { mutableStateOf(loadDetailOrder(appContext)) }
+    var detailOrderInput by remember { mutableStateOf(detailOrder) }
     var sectionVisibleInput by remember { mutableStateOf(sectionVisible) }
     var screensaverOn by remember {
         mutableStateOf(appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).getBoolean("screensaver_enabled", false))
@@ -450,6 +462,13 @@ fun App(
         condPollenLevel = AutoRefresh.conditionLevel(appContext, "pollen", 1)
         flatInput = flatLayoutOn
         shapedInput = shapedLayoutOn
+        systemFontInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getBoolean("use_system_font", false)
+        weatherHapticsInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getBoolean("weather_haptics", false)
+        searchEngineInput = appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getString("search_engine", "google") ?: "google"
+        detailOrderInput = detailOrder
         sectionOrderInput = sectionOrder
         sectionVisibleInput = sectionVisible
         saverInput = screensaverOn
@@ -1030,10 +1049,15 @@ fun App(
                                     stormRiskLabel(stormData)?.let { label -> add("Storm risk" to label) }
                                 }
                             }
+                            val orderedDetailItems = detailOrder.mapNotNull { key ->
+                                detailItems.firstOrNull { detailKeyForLabel(it.first) == key }
+                            } + detailItems.filter { item ->
+                                detailOrder.none { detailKeyForLabel(item.first) == it }
+                            }
                             if (shapedLayoutOn) {
                                 // Shaped layout: Breezy-style detail tiles in a
                                 // two-column grid with alternating expressive corners.
-                                detailItems.chunked(2).forEachIndexed { rowIdx, pair ->
+                                orderedDetailItems.chunked(2).forEachIndexed { rowIdx, pair ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         pair.forEachIndexed { colIdx, (label, value) ->
                                             Surface(
@@ -1053,7 +1077,7 @@ fun App(
                                     }
                                 }
                             } else {
-                                detailItems.forEach { (label, value) -> DetailRow(label, value) }
+                                orderedDetailItems.forEach { (label, value) -> DetailRow(label, value) }
                             }
                         }
                         }
@@ -1968,6 +1992,7 @@ fun App(
                     }
                     SettingsSwitchRow("Flat layout (Overcast-style)", "Cards transparent — content sits directly on the gradient", flatInput) { flatInput = it }
                     SettingsSwitchRow("Shaped layout (Breezy-style)", "Optional expressive shaped blocks + shaped detail tiles — overrides Flat while on", shapedInput) { shapedInput = it }
+                    SettingsSwitchRow("Use system font", "Use your device font instead of Google Sans Flex", systemFontInput) { systemFontInput = it }
                     SettingsSwitchRow("Screensaver while charging", "Full-screen clock/weather when power connects (tap to dismiss)", saverInput) { saverInput = it }
                     OutlinedButton(onClick = { showScreensaver = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Preview screensaver")
@@ -1987,7 +2012,32 @@ fun App(
                                 label = { Text(scene.name) })
                         }
                     }
+                    Text("Search engine", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("google" to "Google", "bing" to "Bing", "duckduckgo" to "DuckDuckGo").forEach { (value, label) ->
+                            FilterChip(selected = searchEngineInput == value, onClick = { searchEngineInput = value }, label = { Text(label) })
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        val query = currentPlace.ifBlank { placeLabel }
+                            .ifBlank { "${latInput.trim()}, ${lonInput.trim()}" }
+                        val base = when (searchEngineInput) {
+                            "bing" -> "https://www.bing.com/search?q="
+                            "duckduckgo" -> "https://duckduckgo.com/?q="
+                            else -> "https://www.google.com/search?q="
+                        }
+                        val url = base + java.net.URLEncoder.encode("$query weather", "UTF-8")
+                        runCatching {
+                            appContext.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }.onFailure {
+                            Toast.makeText(appContext, "No browser found", Toast.LENGTH_LONG).show()
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Search current place on the web")
+                    }
                     SettingsSwitchRow("Wallpaper effects", "Animated rain/snow/stars in the live weather wallpaper", wallpaperFxInput) { wallpaperFxInput = it }
+                    SettingsSwitchRow("Weather haptics", "Feel rain drops, hail ticks and thunder rumbles in the animated effects", weatherHapticsInput) { weatherHapticsInput = it }
                     OutlinedButton(onClick = {
                         runCatching {
                             val intent = Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
@@ -2002,6 +2052,34 @@ fun App(
                         }
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text("Set weather wallpaper")
+                    }
+                    Text("Detail order", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Reorder the current-conditions details with ↑ ↓ (applies to Flat/Cards rows and Shaped tiles).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    detailOrderInput.forEachIndexed { index, key ->
+                        val label = DETAIL_DEFS.firstOrNull { it.first == key }?.second ?: key
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            TextButton(
+                                enabled = index > 0,
+                                onClick = {
+                                    val l = detailOrderInput.toMutableList()
+                                    val tmp = l[index - 1]; l[index - 1] = l[index]; l[index] = tmp
+                                    detailOrderInput = l
+                                }
+                            ) { Text("↑") }
+                            TextButton(
+                                enabled = index < detailOrderInput.lastIndex,
+                                onClick = {
+                                    val l = detailOrderInput.toMutableList()
+                                    val tmp = l[index + 1]; l[index + 1] = l[index]; l[index] = tmp
+                                    detailOrderInput = l
+                                }
+                            ) { Text("↓") }
+                        }
                     }
                     Text("Home sections", style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -2141,6 +2219,8 @@ fun App(
                             iconStyle = iconStyleInput
                             flatLayoutOn = flatInput
                             shapedLayoutOn = shapedInput
+                            detailOrder = detailOrderInput
+                            onSystemFontChange(systemFontInput)
                             sectionOrder = sectionOrderInput
                             sectionVisible = sectionVisibleInput
                             screensaverOn = saverInput
@@ -2163,7 +2243,10 @@ fun App(
                                 .putBoolean("flat_layout", flatInput)
                                 .putBoolean("shaped_layout", shapedInput)
                                 .putString("scene_override", sceneInput)
-                                .putBoolean("wallpaper_effects", wallpaperFxInput).apply()
+                                .putBoolean("wallpaper_effects", wallpaperFxInput)
+                                .putBoolean("weather_haptics", weatherHapticsInput)
+                                .putString("search_engine", searchEngineInput)
+                                .putString("detail_order", detailOrderInput.joinToString(",")).apply()
                             com.walker.walkerweather.widget.WalkerWeatherWidgetProvider.updateAll(appContext)
                             settingsOpen = false
                             scope.launch { repository.refresh() }
@@ -2377,6 +2460,49 @@ private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier, hot:
         else -> "none"
     }
     if (effect == "none") return
+    // Weather haptics (opt-in): subtle rain-drop ticks, stronger hail
+    // ticks, and a low thunder rumble on a slow cycle while the matching
+    // effect is on screen. Cancelled automatically when the effect ends.
+    val hapticsContext = LocalContext.current
+    val weatherHapticsOn = remember {
+        hapticsContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+            .getBoolean("weather_haptics", false)
+    }
+    LaunchedEffect(effect, weatherHapticsOn) {
+        if (!weatherHapticsOn) return@LaunchedEffect
+        val vibrator = hapticsContext.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            ?: return@LaunchedEffect
+        fun tick(ms: Long, amplitude: Int) {
+            runCatching {
+                vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, amplitude))
+            }
+        }
+        while (true) {
+            when {
+                icon == "hail" -> {
+                    tick(22, 150)
+                    kotlinx.coroutines.delay(650)
+                }
+                icon == "thunderstorm" -> {
+                    runCatching {
+                        vibrator.vibrate(
+                            android.os.VibrationEffect.createWaveform(
+                                longArrayOf(0, 90, 60, 140, 80, 220),
+                                intArrayOf(0, 120, 40, 180, 60, 90),
+                                -1
+                            )
+                        )
+                    }
+                    kotlinx.coroutines.delay(6000)
+                }
+                effect == "rain" -> {
+                    tick(8, 55)
+                    kotlinx.coroutines.delay(950)
+                }
+                else -> kotlinx.coroutines.delay(2000)
+            }
+        }
+    }
     val duration = if (effect == "rain") 650 else 5000
     val transition = rememberInfiniteTransition(label = "weather-effect")
     val progress by transition.animateFloat(
@@ -2610,6 +2736,40 @@ private fun AqiCard(aqi: AirQuality) {
             }
         }
     }
+}
+
+/** Current-conditions detail keys in default order (Settings → Detail order). */
+private val DETAIL_DEFS = listOf(
+    "humidity" to "Humidity",
+    "wind" to "Wind",
+    "gusts" to "Gusts",
+    "dewpoint" to "Dew point",
+    "pressure" to "Pressure",
+    "uv" to "UV index",
+    "uvpeak" to "UV peak",
+    "visibility" to "Visibility",
+    "cloud" to "Cloud cover",
+    "precipchance" to "Precip chance",
+    "altsource" to "Alt source",
+    "sunrise" to "Sunrise",
+    "sunset" to "Sunset",
+    "moon" to "Moon",
+    "moonrise" to "Moonrise",
+    "moonset" to "Moonset",
+    "stormrisk" to "Storm risk"
+)
+
+private fun loadDetailOrder(context: Context): List<String> {
+    val saved = context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+        .getString("detail_order", "") ?: ""
+    val known = DETAIL_DEFS.map { it.first }
+    val fromPrefs = saved.split(",").map { it.trim() }.filter { it in known }
+    return fromPrefs + known.filter { it !in fromPrefs }
+}
+
+private fun detailKeyForLabel(label: String): String = when {
+    label.startsWith("Alt source") -> "altsource"
+    else -> DETAIL_DEFS.firstOrNull { it.second == label }?.first ?: label.lowercase()
 }
 
 /** Movable home sections (Settings to reorder/show-hide), in default order. */

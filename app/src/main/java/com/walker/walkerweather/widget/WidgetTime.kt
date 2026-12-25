@@ -30,6 +30,13 @@ object WidgetTimeScheduler {
         )
     }
 
+    /** True when any animated widget is placed (its effect background is
+     *  seeded by the minute, so it ticks with the clock). */
+    fun hasAnimatedWidget(context: Context): Boolean {
+        val awm = AppWidgetManager.getInstance(context)
+        return awm.getAppWidgetIds(ComponentName(context, WalkerWeatherAnimatedWidgetReceiver::class.java)).isNotEmpty()
+    }
+
     /** True when any placed main widget is wide enough to show the clock. */
     fun hasWideMainWidget(context: Context): Boolean {
         val awm = AppWidgetManager.getInstance(context)
@@ -44,7 +51,7 @@ object WidgetTimeScheduler {
 
     fun scheduleIfWide(context: Context) {
         val appContext = context.applicationContext
-        if (!hasWideMainWidget(appContext)) {
+        if (!hasWideMainWidget(appContext) && !hasAnimatedWidget(appContext)) {
             cancel(appContext)
             return
         }
@@ -86,7 +93,8 @@ class WidgetTimeReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val awm = AppWidgetManager.getInstance(appContext)
         val ids = awm.getAppWidgetIds(ComponentName(appContext, WalkerWeatherWidgetReceiver::class.java))
-        if (ids.isEmpty()) {
+        val animatedIds = awm.getAppWidgetIds(ComponentName(appContext, WalkerWeatherAnimatedWidgetReceiver::class.java))
+        if (ids.isEmpty() && animatedIds.isEmpty()) {
             WidgetTimeScheduler.cancel(appContext)
             return
         }
@@ -97,6 +105,10 @@ class WidgetTimeReceiver : BroadcastReceiver() {
                 val widget = WalkerWeatherWidget()
                 ids.forEach { widgetId ->
                     runCatching { widget.update(appContext, manager.getGlanceIdBy(widgetId)) }
+                }
+                val animatedWidget = WalkerWeatherAnimatedWidget()
+                animatedIds.forEach { widgetId ->
+                    runCatching { animatedWidget.update(appContext, manager.getGlanceIdBy(widgetId)) }
                 }
             } finally {
                 // Chain the next minute-boundary tick (stops while no wide

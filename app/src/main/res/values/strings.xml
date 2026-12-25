@@ -11,4 +11,5 @@
     <string name="widget_pill_label">Walker Climate — Pill</string>
     <string name="widget_nowcast_label">Walker Climate — Nowcast</string>
     <string name="widget_aqi_label">Walker Climate — Air quality</string>
+    <string name="widget_animated_label">Walker Climate — Animated</string>
 </resources>

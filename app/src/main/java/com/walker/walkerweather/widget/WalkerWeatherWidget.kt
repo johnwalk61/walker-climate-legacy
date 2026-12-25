@@ -1629,3 +1629,167 @@ private fun conditionDisplay(icon: String): Pair<String, String> = when (icon) {
     "tornado" -> "🌪️" to "Tornado"
     else -> "🌡️" to icon.replace('-', ' ').replaceFirstChar { it.uppercase() }
 }
+
+/** Animated background bitmap for the Animated widget: condition gradient
+ *  with sun glow / stars / rain streaks / drifting snow. The effect phase
+ *  is seeded by the current minute, and the widget clock ticker repaints
+ *  every minute, so rain and snow visibly step-animate. */
+private fun animatedBackgroundBitmap(icon: String): Bitmap {
+    val w = 900
+    val h = 450
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val (top, bottom) = when {
+        icon.contains("rain") || icon.contains("drizzle") || icon.contains("thunder") ->
+            android.graphics.Color.rgb(0x26, 0x31, 0x3F) to android.graphics.Color.rgb(0x4A, 0x5A, 0x6A)
+        icon.contains("snow") || icon.contains("sleet") ->
+            android.graphics.Color.rgb(0x8F, 0xA8, 0xBF) to android.graphics.Color.rgb(0xE8, 0xF1, 0xF8)
+        icon.contains("night") ->
+            android.graphics.Color.rgb(0x07, 0x0B, 0x1E) to android.graphics.Color.rgb(0x17, 0x26, 0x4A)
+        icon == "clear-day" ->
+            android.graphics.Color.rgb(0x2F, 0x6F, 0xD0) to android.graphics.Color.rgb(0x9E, 0xD8, 0xFF)
+        else ->
+            android.graphics.Color.rgb(0x3E, 0x6F, 0xA3) to android.graphics.Color.rgb(0x9D, 0xB8, 0xCF)
+    }
+    val bgPaint = Paint().apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(), top, bottom, android.graphics.Shader.TileMode.CLAMP)
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+    val minute = (System.currentTimeMillis() / 60000L)
+    val phase = ((minute % 10L) / 10f)
+    if (icon == "clear-day") {
+        val glow = Paint().apply {
+            shader = android.graphics.RadialGradient(
+                w * 0.82f, h * 0.2f, w * 0.5f,
+                android.graphics.Color.argb(140, 255, 201, 77), android.graphics.Color.TRANSPARENT,
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glow)
+    }
+    if (icon.contains("night")) {
+        val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (i in 0 until 70) {
+            val x = (((i * 137) % 1000) / 1000f) * w
+            val y = (((i * 89) % 1000) / 1000f) * h * 0.75f
+            starPaint.color = android.graphics.Color.argb(70 + (i * 31) % 170, 255, 255, 255)
+            canvas.drawCircle(x, y, 1.5f + (i % 3), starPaint)
+        }
+        val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(0xFF, 0xE9, 0xA8) }
+        canvas.drawCircle(w * 0.8f, h * 0.2f, w * 0.05f, moonPaint)
+    }
+    when {
+        icon == "rain" || icon == "drizzle" || icon == "thunderstorm" || icon == "hail" -> {
+            val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(110, 127, 178, 229)
+                strokeWidth = 3f
+            }
+            for (i in 0 until 90) {
+                val seedX = (((i * 97) % 1000) / 1000f) * w
+                val seedY = (((i * 57) % 1000) / 1000f)
+                val y = ((seedY + phase) % 1f) * h
+                canvas.drawLine(seedX, y, seedX - 6f, y + 20f, rainPaint)
+            }
+        }
+        icon == "snow" || icon == "sleet" -> {
+            val snowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(190, 255, 255, 255) }
+            val drift = kotlin.math.sin(minute.toDouble()).toFloat()
+            for (i in 0 until 70) {
+                val seedX = (((i * 131) % 1000) / 1000f) * w
+                val seedY = (((i * 71) % 1000) / 1000f)
+                val y = ((seedY + phase) % 1f) * h
+                val x = (seedX + drift * 14f * (i % 3 + 1) + w) % w
+                canvas.drawCircle(x, y, 3f + (i % 3), snowPaint)
+            }
+        }
+    }
+    return bmp
+}
+
+/** Animated widget (Sameera-Overcast-style): effect-animated background
+ *  bitmap (stepped each minute by the widget clock ticker) with a large
+ *  temperature and condition/H-L line overlaid. */
+class WalkerWeatherAnimatedWidget : GlanceAppWidget() {
+    override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val (data, placeName) = loadForecastWidgetData(context, id)
+        // Units for the temp label only (° suffix is unit-agnostic here);
+        // values are already in display units from the cache parse path used
+        // by loadForecastWidgetData's repository units — read them directly.
+        val units = runCatching {
+            EncryptedSharedPreferences.create(
+                "walker_weather_secure",
+                MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                context,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            ).getString("units", "si") ?: "si"
+        }.getOrDefault("si")
+        val tempUnit = if (units == "us") "°F" else "°C"
+
+        provideContent {
+            GlanceTheme {
+                Box(
+                    GlanceModifier.fillMaxSize()
+                        .cornerRadius(android.R.dimen.system_app_widget_background_radius)
+                        .clickable(actionStartActivity<MainActivity>())
+                ) {
+                    Image(
+                        provider = ImageProvider(animatedBackgroundBitmap(data?.currently?.get("icon") ?: "")),
+                        contentDescription = null,
+                        modifier = GlanceModifier.fillMaxSize(),
+                        contentScale = androidx.glance.layout.ContentScale.Crop
+                    )
+                    if (data == null) {
+                        Text(
+                            "Open Walker Climate to load",
+                            style = TextStyle(color = FixedColorProvider(Color.White), fontSize = 13.sp),
+                            modifier = GlanceModifier.padding(14.dp)
+                        )
+                    } else {
+                        val temp = data.currently["temperature"]?.toDoubleOrNull()
+                        val (emoji, label) = conditionDisplay(data.currently["icon"] ?: "")
+                        val today = data.daily.firstOrNull()
+                        Column(
+                            modifier = GlanceModifier.fillMaxSize().padding(14.dp)
+                        ) {
+                            Spacer(modifier = GlanceModifier.defaultWeight())
+                            Text(
+                                "${temp?.roundToInt() ?: "—"}°$tempUnit",
+                                style = TextStyle(
+                                    color = FixedColorProvider(Color.White),
+                                    fontSize = 40.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            val hl = today?.let { day ->
+                                val hi = day.tempHigh?.roundToInt()?.let { "H $it°" } ?: "H —°"
+                                val lo = day.tempLow?.roundToInt()?.let { "L $it°" } ?: "L —°"
+                                "$hi  $lo"
+                            } ?: ""
+                            Text(
+                                listOfNotNull(
+                                    "$emoji ${data.currently["summary"]?.takeIf { it.isNotBlank() } ?: label}",
+                                    hl.takeIf { it.isNotBlank() },
+                                    placeName?.takeIf { it.isNotBlank() && !it.startsWith("Main location") }
+                                ).joinToString("  ·  "),
+                                style = TextStyle(color = FixedColorProvider(Color(0xE6FFFFFF)), fontSize = 13.sp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        suspend fun updateAllWidgets(context: Context) {
+            WalkerWeatherAnimatedWidget().updateAll(context)
+        }
+    }
+}
+
+class WalkerWeatherAnimatedWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = WalkerWeatherAnimatedWidget()
+}

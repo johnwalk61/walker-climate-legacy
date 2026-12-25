@@ -33,6 +33,8 @@ Android app (Kotlin/Jetpack Compose, Android 12+) showing current-location weath
 
 Inspiration for the v1.28 batch: [sameerasw/Overcast](https://github.com/sameerasw/Overcast) (sky view, DayDial, widget set, progressive blur, screensaver).
 
+- **v1.31–v1.38 extras:** seven more forecast sources (Tomorrow.io, Visual Crossing, WeatherAPI.com, The Weather Channel, Yandex, US National Weather Service, IMGW-PIB) with per-provider encrypted keys, plus official warnings from the FOSS Public Alert Server merged in for sources without alerts. Evening tomorrow-outlook summaries, configurable frost/gust/UV/AQI/pollen threshold alerts, quiet-time holding (23:00–07:00), severity notification channels with haptic patterns, and rendered preview-image notifications. A History & normals card (30 days vs 10-year ERA5 normals, ICON-ensemble confidence, river discharge). An optional Breezy-style **Shaped layout** (expressive blocks + shaped detail tiles, takes precedence over Flat while on). Multi-provider AI (on-device Gemini Nano, Gemini, OpenRouter, OpenAI, custom OpenAI-compatible endpoints). Sharing now sends a rendered weather-card image; optional Gadgetbridge broadcast for watches/apps; OpenWeatherMap radar tiles with frame chips. Location scenes (Overcast catalogue, nearest-scene or manual pick in Settings), a live weather wallpaper, a system DayDream screensaver, an animated widget, a system-font option, reorderable current-condition details, a search-engine picker, and optional weather haptics.
+
 ## Inspiration & credits
 
 Walker Weather openly borrows ideas from three excellent weather apps:
