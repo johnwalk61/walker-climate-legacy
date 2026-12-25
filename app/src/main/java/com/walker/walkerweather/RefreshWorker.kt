@@ -280,6 +280,7 @@ class WeatherRefreshWorker(context: Context, params: WorkerParameters) : Corouti
             } else {
                 PersistentWeatherNotification.clear(ctx)
             }
+            runCatching { Gadgetbridge.maybeSend(ctx, data, units, provider) }
 
             val prefs = ctx.getSharedPreferences(AutoRefresh.PREFS, Context.MODE_PRIVATE)
             // Flush any quiet-time-held notification now that it's morning again.

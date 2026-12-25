@@ -1,5 +1,6 @@
 package com.walker.walkerweather
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -38,6 +41,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKeys
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -146,14 +152,52 @@ fun RadarCard(latitude: Double, longitude: Double, modifier: Modifier = Modifier
     var playing by remember { mutableStateOf(true) }
     var frameIndex by remember { mutableIntStateOf(0) }
     var layer by remember { mutableStateOf("rain") }
+    val context = LocalContext.current
+    var radarProvider by remember {
+        mutableStateOf(
+            context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE)
+                .getString("radar_provider", "rainviewer") ?: "rainviewer"
+        )
+    }
     val bitmapCache = remember { mutableStateMapOf<String, ImageBitmap?>() }
 
-    LaunchedEffect(latitude, longitude, layer) {
+    LaunchedEffect(latitude, longitude, layer, radarProvider) {
         error = null
         frames = emptyList()
         frameIndex = 0
         try {
-            frames = fetchRadarFrames(latitude, longitude, satellite = layer == "satellite")
+            frames = if (radarProvider == "openweather") {
+                val owmKey = runCatching {
+                    EncryptedSharedPreferences.create(
+                        "walker_weather_secure",
+                        MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                        context.applicationContext,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    ).getString("owm_key", "") ?: ""
+                }.getOrDefault("")
+                if (owmKey.isBlank()) {
+                    error = "Add your OpenWeatherMap API key in Settings for OWM radar"
+                    emptyList()
+                } else {
+                    val zoom = 7
+                    val n = 1 shl zoom
+                    val x = (longitude + 180.0) / 360.0 * n
+                    val latRad = Math.toRadians(latitude)
+                    val y = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * n
+                    val tileX = floor(x).toInt()
+                    val tileY = floor(y).toInt()
+                    val tiles = mutableListOf<String>()
+                    for (dy in -1..1) for (dx in -1..1) {
+                        val tx = Math.floorMod(tileX + dx, n)
+                        val ty = (tileY + dy).coerceIn(0, n - 1)
+                        tiles += "https://tile.openweathermap.org/map/precipitation_new/$zoom/$tx/$ty.png?appid=$owmKey"
+                    }
+                    listOf(RadarFrame(System.currentTimeMillis(), tiles))
+                }
+            } else {
+                fetchRadarFrames(latitude, longitude, satellite = layer == "satellite")
+            }
             frameIndex = 0
         } catch (e: Exception) {
             error = e.message ?: "Radar unavailable"
@@ -184,8 +228,23 @@ fun RadarCard(latitude: Double, longitude: Double, modifier: Modifier = Modifier
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = layer == "rain", onClick = { layer = "rain" }, label = { Text("🌧 Rain") })
-                FilterChip(selected = layer == "satellite", onClick = { layer = "satellite" }, label = { Text("🛰 Satellite") })
+                FilterChip(selected = radarProvider == "rainviewer", onClick = {
+                    radarProvider = "rainviewer"
+                    context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit()
+                        .putString("radar_provider", "rainviewer").apply()
+                }, label = { Text("RainViewer") })
+                FilterChip(selected = radarProvider == "openweather", onClick = {
+                    radarProvider = "openweather"
+                    layer = "rain"
+                    context.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit()
+                        .putString("radar_provider", "openweather").apply()
+                }, label = { Text("OpenWeatherMap") })
+            }
+            if (radarProvider == "rainviewer") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = layer == "rain", onClick = { layer = "rain" }, label = { Text("🌧 Rain") })
+                    FilterChip(selected = layer == "satellite", onClick = { layer = "satellite" }, label = { Text("🛰 Satellite") })
+                }
             }
             when {
                 frames.isEmpty() && error != null -> Text(
@@ -228,32 +287,31 @@ fun RadarCard(latitude: Double, longitude: Double, modifier: Modifier = Modifier
                                 .border(2.dp, Color.White, CircleShape)
                         )
                     }
-                    Row(
+                    // Frame chips (Overcast-style, replacing the dot carousel):
+                    // tapping a time pauses playback on that frame.
+                    LazyRow(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            Instant.ofEpochMilli(frame.timeMillis).atZone(ZoneId.systemDefault())
-                                .format(DateTimeFormatter.ofPattern("h:mm a", Locale.ROOT)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            frames.forEachIndexed { index, _ ->
-                                Box(
-                                    Modifier.size(if (index == frameIndex.coerceIn(0, frames.lastIndex)) 8.dp else 6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (index == frameIndex.coerceIn(0, frames.lastIndex)) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                )
-                            }
+                        items(frames.indices.toList()) { index ->
+                            FilterChip(
+                                selected = index == frameIndex.coerceIn(0, frames.lastIndex),
+                                onClick = { frameIndex = index; playing = false },
+                                label = {
+                                    Text(
+                                        Instant.ofEpochMilli(frames[index].timeMillis).atZone(ZoneId.systemDefault())
+                                            .format(DateTimeFormatter.ofPattern("h:mm a", Locale.ROOT))
+                                    )
+                                }
+                            )
                         }
                     }
                     Text(
-                        if (layer == "satellite") "Satellite: RainViewer infrared / EOX Sentinel-2" else "Radar: RainViewer",
+                        when {
+                            radarProvider == "openweather" -> "Radar: OpenWeatherMap precipitation tiles"
+                            layer == "satellite" -> "Satellite: RainViewer infrared / EOX Sentinel-2"
+                            else -> "Radar: RainViewer"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

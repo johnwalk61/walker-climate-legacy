@@ -1228,6 +1228,7 @@ class WeatherRepository(context: Context) {
                 fetchedAt = System.currentTimeMillis(),
                 fromCache = false
             )
+            runCatching { Gadgetbridge.maybeSend(appContext, data, units(), provider) }
         } catch (e: Exception) {
             _state.value = _state.value.copy(
                 loading = false,

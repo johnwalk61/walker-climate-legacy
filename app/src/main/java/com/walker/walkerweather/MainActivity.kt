@@ -272,6 +272,7 @@ fun App(
     var condUvLevel by remember { mutableIntStateOf(1) }
     var condAqiOn by remember { mutableStateOf(false) }
     var condAqiLevel by remember { mutableIntStateOf(1) }
+    var gadgetbridgeOn by remember { mutableStateOf(false) }
     var condPollenOn by remember { mutableStateOf(false) }
     var condPollenLevel by remember { mutableIntStateOf(1) }
     var flatLayoutOn by remember {
@@ -441,6 +442,7 @@ fun App(
         condUvLevel = AutoRefresh.conditionLevel(appContext, "uv", 1)
         condAqiOn = AutoRefresh.conditionEnabled(appContext, "aqi", false)
         condAqiLevel = AutoRefresh.conditionLevel(appContext, "aqi", 1)
+        gadgetbridgeOn = Gadgetbridge.enabled(appContext)
         condPollenOn = AutoRefresh.conditionEnabled(appContext, "pollen", false)
         condPollenLevel = AutoRefresh.conditionLevel(appContext, "pollen", 1)
         flatInput = flatLayoutOn
@@ -488,19 +490,46 @@ fun App(
         val temp = d.currently["temperature"]?.toDoubleOrNull()?.let { kotlin.math.round(it).toInt() }
         val (emoji, label) = conditionDisplay(d.currently["icon"] ?: "")
         val today = d.daily.firstOrNull()
+        val place = currentPlace.ifBlank { placeLabel }
         val lines = listOfNotNull(
-            "🌤️ Walker Climate — ${currentPlace.ifBlank { placeLabel }}",
+            "🌤️ Walker Climate — $place",
             temp?.let { "$emoji $it$tempUnit · ${d.currently["summary"] ?: label}" },
             today?.let { "High ${today.tempHigh?.roundToInt() ?: "—"}° · Low ${today.tempLow?.roundToInt() ?: "—"}°" },
             rainSoonText(d.hourly),
             if (d.alerts.isNotEmpty()) "⚠️ ${d.alerts.size} weather alert(s) active" else null
         )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Walker Climate")
-            putExtra(Intent.EXTRA_TEXT, lines.joinToString("\n"))
+        val text = lines.joinToString("\n")
+        // Share as a rendered card image (text summary rides along);
+        // falls back to plain text if the bitmap/file step fails.
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(appContext.cacheDir, "shared").apply { mkdirs() }
+                    val file = java.io.File(dir, "share-weather.png")
+                    val bmp = ShareArt.weatherCard(d, place, repository.units(),
+                        providerDisplayName(repository.effectiveProvider()))
+                    file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    androidx.core.content.FileProvider.getUriForFile(
+                        appContext, "com.walker.walkerclimate.fileprovider", file)
+                }.getOrNull()
+            }
+            val intent = if (uri != null) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Walker Climate")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Walker Climate")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+            }
+            appContext.startActivity(Intent.createChooser(intent, "Share weather"))
         }
-        appContext.startActivity(Intent.createChooser(intent, "Share weather"))
     }
 
     fun checkForUpdates() {
@@ -1901,6 +1930,7 @@ fun App(
                     ConditionAlertRow("Poor air quality 🌫", "Today's AQI", condAqiOn, { condAqiOn = it }, listOf("51+", "101+", "151+"), condAqiLevel) { condAqiLevel = it }
                     ConditionAlertRow("Pollen 🌼", "Today's top pollen count (grains/m³)", condPollenOn, { condPollenOn = it }, listOf("10+", "50+", "200+"), condPollenLevel) { condPollenLevel = it }
                     SettingsSwitchRow("Persistent notification", "Ongoing current-temp notification in the shade (needs auto-refresh on)", persistentOn) { persistentOn = it }
+                    SettingsSwitchRow("Gadgetbridge broadcast", "Send weather to Gadgetbridge watches/apps on each refresh (nodomain.freeyourgadget.gadgetbridge)", gadgetbridgeOn) { gadgetbridgeOn = it }
                     SettingsSwitchRow("Rain starting & stopping", "When rain is likely starting (3h) or ending soon (needs auto-refresh on)", rainOn) { on ->
                         rainOn = on
                         if (on && Build.VERSION.SDK_INT >= 33 &&
@@ -2060,6 +2090,8 @@ fun App(
                             AutoRefresh.setConditionLevel(appContext, "uv", condUvLevel)
                             AutoRefresh.setConditionEnabled(appContext, "aqi", condAqiOn)
                             AutoRefresh.setConditionLevel(appContext, "aqi", condAqiLevel)
+                            appContext.getSharedPreferences("walker_weather_prefs", Context.MODE_PRIVATE).edit()
+                                .putBoolean(Gadgetbridge.PREF_ENABLED, gadgetbridgeOn).apply()
                             AutoRefresh.setConditionEnabled(appContext, "pollen", condPollenOn)
                             AutoRefresh.setConditionLevel(appContext, "pollen", condPollenLevel)
                             if (!persistentOn) PersistentWeatherNotification.clear(appContext)
@@ -3633,7 +3665,7 @@ private fun httpGetText(url: String): String? = try {
     null
 }
 
-private fun moonIllumination(date: LocalDate): Double {
+internal fun moonIllumination(date: LocalDate): Double {
     val synodic = 29.53058867
     val knownNewMoon = LocalDate.of(2000, 1, 6).toEpochDay().toDouble()
     val age = (((date.toEpochDay() - knownNewMoon) % synodic) + synodic) % synodic
