@@ -1026,6 +1026,7 @@ fun App(
                                 DayDialCard(data.hourly, chartSelectedIndex) { chartSelectedIndex = it }
                             }
                             "temphistory" -> TempHistoryCard(appContext)
+                            "insights" -> InsightsCard(data, repository.units())
                             "sun" -> SunArcCard(data.daily.firstOrNull(), data.latitude, data.longitude, data.hourly)
                             "activities" -> ActivitiesCard(data.hourly, data.daily.firstOrNull(), repository.units())
                             "radar" -> RadarCard(latitude = data.latitude, longitude = data.longitude)
@@ -2350,6 +2351,7 @@ private val MOVABLE_SECTIONS = listOf(
     "marine" to "Marine",
     "graph" to "Hourly graph",
     "temphistory" to "Temperature history",
+    "insights" to "History & normals",
     "sun" to "Sun path",
     "activities" to "Activities",
     "radar" to "Radar"
@@ -2824,6 +2826,110 @@ private fun TempHistoryCard(context: Context) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Low ${minTemp.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("High ${maxTemp.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Archive insights (Sameera-Overcast-style): last 30 days of highs against
+ *  their 10-year normals, today's high vs usual, ensemble confidence, and
+ *  river discharge when a real river is in the grid cell. All key-free
+ *  Open-Meteo services; hidden entirely when nothing comes back. */
+@Composable
+private fun InsightsCard(data: WeatherData, units: String) {
+    val context = LocalContext.current
+    var insights by remember(data.latitude, data.longitude) { mutableStateOf<InsightsData?>(null) }
+    var loaded by remember(data.latitude, data.longitude) { mutableStateOf(false) }
+    LaunchedEffect(data.latitude, data.longitude) {
+        insights = withContext(Dispatchers.IO) {
+            runCatching { ExtrasApi.fetchAll(context, data.latitude, data.longitude) }.getOrNull()
+        }
+        loaded = true
+    }
+    val ins = insights
+    if (loaded && (ins == null || (ins.history.isEmpty() && ins.river == null && ins.confidence == null && ins.normalTodayC == null))) return
+    val isUs = units == "us"
+    fun dispTemp(c: Double): String = if (isUs) "${(c * 9.0 / 5.0 + 32.0).roundToInt()}°" else "${c.roundToInt()}°"
+    fun dispDiff(c: Double): String = if (isUs) "${(c * 9.0 / 5.0).roundToInt()}°" else "${c.roundToInt()}°"
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("History & normals", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                ins?.confidence?.let { conf ->
+                    val color = when (conf) {
+                        "High" -> Color(0xFF2EAB66)
+                        "Medium" -> Color(0xFFE8B93C)
+                        else -> Color(0xFFE05B4B)
+                    }
+                    Surface(color = color.copy(alpha = 0.22f), shape = RoundedCornerShape(50)) {
+                        Text("Confidence: $conf", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (!loaded || ins == null) {
+                Text("Loading history…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                val lastDay = ins.history.lastOrNull()
+                if (ins.normalTodayC != null) {
+                    Text("Today's high is usually around ${dispTemp(ins.normalTodayC)}",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                if (lastDay != null && lastDay.normalHighC != null) {
+                    val diff = lastDay.highC - lastDay.normalHighC
+                    val label = when {
+                        diff > 0.5 -> "${dispDiff(diff)} above usual"
+                        diff < -0.5 -> "${dispDiff(-diff)} below usual"
+                        else -> "right at the usual high"
+                    }
+                    Text("Recent highs are $label.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val rain30 = ins.history.mapNotNull { it.precipMm }.sum()
+                if (ins.history.isNotEmpty()) {
+                    val rainText = if (isUs) "${"%.1f".format(java.util.Locale.getDefault(), rain30 / 25.4)} in" else "${rain30.roundToInt()} mm"
+                    Text("Rain in the last 30 days: $rainText",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (ins.history.size >= 7) {
+                    val primary = MaterialTheme.colorScheme.primary
+                    val normalColor = Color(0xFFE8A33C)
+                    val history = ins.history
+                    Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+                        val allVals = history.flatMap { listOfNotNull(it.highC, it.normalHighC) }
+                        val minV = allVals.minOrNull() ?: 0.0
+                        val maxV = allVals.maxOrNull() ?: 1.0
+                        val range = maxOf(maxV - minV, 1.0)
+                        val slot = size.width / history.size
+                        fun yFor(v: Double): Float = size.height - ((v - minV) / range * (size.height - 16f)).toFloat() - 4f
+                        history.forEachIndexed { idx, day ->
+                            val barH = (size.height - yFor(day.highC)).coerceAtLeast(3f)
+                            drawRect(primary.copy(alpha = 0.65f),
+                                topLeft = Offset(idx * slot + slot * 0.15f, yFor(day.highC)),
+                                size = Size(slot * 0.7f, barH))
+                        }
+                        var prev: Offset? = null
+                        history.forEachIndexed { idx, day ->
+                            val n = day.normalHighC ?: return@forEachIndexed
+                            val p = Offset(idx * slot + slot / 2f, yFor(n))
+                            prev?.let { drawLine(normalColor, it, p, strokeWidth = 2.5f) }
+                            prev = p
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(epochTime(history.first().epochSec, "MMM d"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("■ highs  ■ usual", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(epochTime(history.last().epochSec, "MMM d"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                ins.river?.let { river ->
+                    val peakDay = Instant.ofEpochSecond(river.peakEpochSec).atZone(ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("EEE", java.util.Locale.getDefault()))
+                    Text("River discharge: ~${river.todayM3s.roundToInt()} m³/s today (peak ${river.peakM3s.roundToInt()} m³/s $peakDay)",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("History & normals: Open-Meteo archive (10-year ERA5) · Confidence: ICON ensemble spread",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
