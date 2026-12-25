@@ -10,6 +10,8 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,7 +24,13 @@ import kotlinx.coroutines.launch
  *  user has the setting enabled (Settings → Announce going dark, requires
  *  Speak alerts aloud). Best-effort background listening: Android may stop
  *  the process under battery pressure, in which case it restarts on the
- *  next app launch or boot. */
+ *  next app launch or boot.
+ *
+ *  Laying the phone face down turns the screen (and suspends the CPU) via
+ *  the proximity sensor almost immediately, which would starve both the
+ *  sensor stream and the delayed DND check. So the first face-down event
+ *  takes a short partial wake lock (30s hard cap) that keeps the CPU
+ *  awake until the check — and any announcement — has completed. */
 class FlipAnnounceService : Service(), SensorEventListener {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -31,15 +39,19 @@ class FlipAnnounceService : Service(), SensorEventListener {
     private var lastDown = false
     private var announcedThisFlip = false
     private var checkPending = false
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "service started")
         val sm = getSystemService(SensorManager::class.java)
         val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (accel != null) {
             sm.unregisterListener(this)
             sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_NORMAL)
+        } else {
+            Log.w(TAG, "no accelerometer available")
         }
         return START_STICKY
     }
@@ -47,6 +59,7 @@ class FlipAnnounceService : Service(), SensorEventListener {
     override fun onDestroy() {
         getSystemService(SensorManager::class.java)?.unregisterListener(this)
         handler.removeCallbacksAndMessages(null)
+        releaseWakeLock()
         scope.cancel()
         super.onDestroy()
     }
@@ -58,12 +71,16 @@ class FlipAnnounceService : Service(), SensorEventListener {
         val down = event.values[2] < -6.5f
         lastDown = down
         if (down) {
-            if (downSinceMs == 0L) downSinceMs = now
-            if (!announcedThisFlip && !checkPending && now - downSinceMs >= 1_500L) {
+            if (downSinceMs == 0L) {
+                downSinceMs = now
+                acquireWakeLock()
+                Log.d(TAG, "face-down detected, wake lock held")
+            }
+            if (!announcedThisFlip && !checkPending && now - downSinceMs >= 800L) {
                 // Face down sustained: give Flip to Shhh a few seconds to
-                // engage DND before checking, per the user's request.
+                // engage DND before checking (CPU stays awake via the lock).
                 checkPending = true
-                handler.postDelayed({ checkAndAnnounce() }, 3_000L)
+                handler.postDelayed({ checkAndAnnounce(attempt = 0) }, 3_000L)
             }
         } else {
             downSinceMs = 0L
@@ -73,22 +90,69 @@ class FlipAnnounceService : Service(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    private fun checkAndAnnounce() {
+    private fun checkAndAnnounce(attempt: Int) {
         checkPending = false
-        val stillDown = lastDown && System.currentTimeMillis() - lastEventMs < 1_500L
-        if (!stillDown || announcedThisFlip) return
-        if (!AutoRefresh.flipAnnounceEnabled(this) || !AutoRefresh.speakEnabled(this)) return
-        if (!Speaker.isDndOn(this)) return
-        announcedThisFlip = true
-        val ctx = applicationContext
-        scope.launch {
-            // userInitiated bypasses the DND/face-down speech suppression —
-            // hearing this confirmation is the whole point of it.
-            Speaker.speak(ctx, "Going dark.", userInitiated = true)
+        val pm = getSystemService(PowerManager::class.java)
+        val screenOff = pm?.isInteractive == false
+        val stillDown = lastDown && (System.currentTimeMillis() - lastEventMs < 2_500L || screenOff)
+        val flipOn = AutoRefresh.flipAnnounceEnabled(this)
+        val speakOn = AutoRefresh.speakEnabled(this)
+        val dndOn = Speaker.isDndOn(this)
+        Log.d(
+            TAG,
+            "check attempt=$attempt stillDown=$stillDown screenOff=$screenOff " +
+                "flipOn=$flipOn speakOn=$speakOn dndOn=$dndOn announced=$announcedThisFlip"
+        )
+        if (!stillDown || announcedThisFlip) {
+            releaseWakeLock()
+            return
+        }
+        if (!flipOn || !speakOn) {
+            releaseWakeLock()
+            return
+        }
+        if (dndOn) {
+            announcedThisFlip = true
+            val ctx = applicationContext
+            scope.launch {
+                try {
+                    // userInitiated bypasses the DND/face-down speech
+                    // suppression — hearing this confirmation is the point.
+                    Speaker.speak(ctx, "Going dark.", userInitiated = true)
+                } finally {
+                    releaseWakeLock()
+                }
+            }
+        } else if (attempt == 0) {
+            // Flip to Shhh may be slower than our first wait; re-check once.
+            checkPending = true
+            handler.postDelayed({ checkAndAnnounce(attempt = 1) }, 2_500L)
+        } else {
+            releaseWakeLock()
         }
     }
 
+    private fun acquireWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WalkerClimate:flip-announce").apply {
+                setReferenceCounted(false)
+                acquire(30_000L)
+            }
+        }.onFailure { Log.w(TAG, "wake lock failed: ${it.message}") }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
+    }
+
     companion object {
+        private const val TAG = "FlipAnnounce"
+
         /** Starts or stops the listener to match the user's setting. */
         fun update(context: Context) {
             val app = context.applicationContext
