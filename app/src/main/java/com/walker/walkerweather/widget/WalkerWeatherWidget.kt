@@ -685,7 +685,7 @@ class WalkerWeatherHourlyWidget : GlanceAppWidget() {
                     GlanceModifier.fillMaxSize()
                         .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
                         .cornerRadius(android.R.dimen.system_app_widget_background_radius)
-                        .padding(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .clickable(actionStartActivity<MainActivity>())
                 ) {
                     if (bgMode == "sky") {
@@ -708,7 +708,7 @@ class WalkerWeatherHourlyWidget : GlanceAppWidget() {
                                 style = TextStyle(color = subColor, fontSize = 11.sp)
                             )
                         }
-                        Spacer(modifier = GlanceModifier.height(8.dp))
+                        Spacer(modifier = GlanceModifier.height(4.dp))
                         if (data == null) {
                             Text(
                                 "Open Walker Climate to load",
@@ -717,7 +717,7 @@ class WalkerWeatherHourlyWidget : GlanceAppWidget() {
                         } else {
                             val widgetSize = LocalSize.current
                             val cols = (widgetSize.width.value / 68f).toInt().coerceIn(3, 12)
-                            Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.Top) {
                                 data.hourly.drop(1).take(cols).forEach { hour ->
                                     val (hEmoji, _) = conditionDisplay(hour.icon)
                                     Column(
@@ -800,7 +800,7 @@ class WalkerWeatherDailyWidget : GlanceAppWidget() {
                     GlanceModifier.fillMaxSize()
                         .then(if (bgProvider != null) GlanceModifier.background(bgProvider) else GlanceModifier)
                         .cornerRadius(android.R.dimen.system_app_widget_background_radius)
-                        .padding(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .clickable(actionStartActivity<MainActivity>())
                 ) {
                     if (bgMode == "sky") {
@@ -823,7 +823,7 @@ class WalkerWeatherDailyWidget : GlanceAppWidget() {
                                 style = TextStyle(color = subColor, fontSize = 11.sp)
                             )
                         }
-                        Spacer(modifier = GlanceModifier.height(8.dp))
+                        Spacer(modifier = GlanceModifier.height(4.dp))
                         if (data == null || data.daily.isEmpty()) {
                             Text(
                                 "Open Walker Climate to load",
@@ -832,7 +832,7 @@ class WalkerWeatherDailyWidget : GlanceAppWidget() {
                         } else {
                             val widgetSize = LocalSize.current
                             val cols = (widgetSize.width.value / 76f).toInt().coerceIn(3, 10)
-                            Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.Top) {
                                 data.daily.take(cols).forEachIndexed { index, day ->
                                     val (dEmoji, _) = conditionDisplay(day.icon)
                                     Column(
