@@ -193,15 +193,27 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         val isWide = widgetSize.width >= 300.dp
                         // Like Overcast: the forecast strip gets a share of the height
                         // once the widget is tall enough; temperature takes the rest.
-                        val showStrip = stripMode != "off" && widgetSize.height >= 100.dp
+                        // The strip only appears at >=120dp, and its height is
+                        // capped so the hero row always keeps ~48dp (image +
+                        // second line) — otherwise at some heights the date/
+                        // condition line overflowed the hero row and was
+                        // clipped in half at the widget's bottom edge.
+                        val showStrip = stripMode != "off" && widgetSize.height >= 120.dp
                         val desiredStripHeight = (widgetSize.height * 0.48f).coerceIn(76.dp, 92.dp)
-                        val maxStripHeight = (widgetSize.height - 106.dp).coerceAtLeast(48.dp)
+                        val maxStripHeight = (widgetSize.height - 85.dp).coerceAtLeast(32.dp)
                         val forecastHeight = if (showStrip) desiredStripHeight.coerceAtMost(maxStripHeight) else 0.dp
-                        val forecastGap = if (showStrip) 6.dp else 0.dp
-                        // Wide mode puts the condition line inside the hero row,
+                        // Actual strip chrome: 6dp spacer + 1dp divider + 6dp spacer.
+                        val stripOverhead = if (showStrip) 13.dp else 0.dp
+                        // Wide mode puts the second line inside the hero row,
                         // so it needs almost no reserve below it.
                         val labelsReserve = if (isWide) 8.dp else 40.dp
-                        val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - forecastGap).coerceAtLeast(36.dp)
+                        val tempHeight = (widgetSize.height - 24.dp - labelsReserve - forecastHeight - stripOverhead).coerceAtLeast(28.dp)
+                        // True hero-row height left after padding/strip, and the
+                        // image height that leaves room for the second line
+                        // (~18dp) inside it. Wide time/temp images use this so
+                        // image + second line can never overflow the row.
+                        val heroAvailHeight = (widgetSize.height - 24.dp - stripOverhead - forecastHeight).coerceAtLeast(34.dp)
+                        val heroImageHeight = (heroAvailHeight - 18.dp).coerceAtLeast(16.dp)
                         val tempBitmap = remember(temp, widgetSize, bgMode) {
                             val density = context.resources.displayMetrics.density
                             runCatching {
@@ -238,12 +250,12 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         Image(
                                             provider = ImageProvider(timeBitmap),
                                             contentDescription = null,
-                                            modifier = GlanceModifier.height(tempHeight * 0.85f)
+                                            modifier = GlanceModifier.height(heroImageHeight)
                                         )
                                     } else {
                                         Text(
                                             epochTimeLabel(System.currentTimeMillis() / 1000, "h:mm"),
-                                            style = TextStyle(color = contentColor, fontSize = (tempHeight.value * 0.6f).sp, fontWeight = FontWeight.Bold)
+                                            style = TextStyle(color = contentColor, fontSize = (heroImageHeight.value * 0.7f).sp, fontWeight = FontWeight.Bold)
                                         )
                                     }
                                     Text(
@@ -317,14 +329,14 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                             Image(
                                                 provider = ImageProvider(tempBitmap),
                                                 contentDescription = null,
-                                                modifier = GlanceModifier.height(tempHeight * 0.85f)
+                                                modifier = GlanceModifier.height(heroImageHeight)
                                             )
                                         } else {
                                             Text(
                                                 "${temp.roundToInt()}°",
                                                 style = TextStyle(
                                                     color = contentColor,
-                                                    fontSize = (tempHeight.value * 0.6f).sp,
+                                                    fontSize = (heroImageHeight.value * 0.7f).sp,
                                                     fontWeight = FontWeight.Bold,
                                                 ),
                                             )
@@ -387,7 +399,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
                                 Row(
-                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (!isWide && forecastHeight >= 88.dp && sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(40.dp))
+                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (!isWide && forecastHeight >= 88.dp && sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(32.dp))
                                         .clickable(
                                             androidx.glance.appwidget.action.actionStartActivity(
                                                 Intent(context, MainActivity::class.java).apply {
