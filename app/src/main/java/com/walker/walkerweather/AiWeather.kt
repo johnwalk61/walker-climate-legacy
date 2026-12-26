@@ -50,13 +50,71 @@ object AiWeather {
         else -> cfg.apiKey.isNotBlank()
     }
 
-    suspend fun ask(cfg: Config, prompt: String): String? {
-        if (!isUsable(cfg)) return null
-        return when (cfg.provider) {
-            "ondevice" -> OnDeviceAi.generate(prompt)
-            "gemini" -> askGemini(cfg, prompt)
-            else -> askOpenAiCompatible(cfg, prompt)
+    data class Answer(val text: String?, val error: String?)
+
+    suspend fun ask(cfg: Config, prompt: String): String? = askDetailed(cfg, prompt).text
+
+    /** Like [ask] but surfaces a user-facing reason when the provider fails
+     *  (model unavailable/downloading, bad key/model, timeout…). */
+    suspend fun askDetailed(cfg: Config, prompt: String): Answer {
+        if (!isUsable(cfg)) {
+            return Answer(null, "No AI provider is configured. Pick one in Settings → AI.")
         }
+        return when (cfg.provider) {
+            "ondevice" -> OnDeviceAi.generateDetailed(prompt).let { Answer(it.text, it.error) }
+            "gemini" -> {
+                val t = askGemini(cfg, prompt)
+                Answer(t, if (t == null) "Gemini didn't answer — check the API key and model in Settings → AI." else null)
+            }
+            else -> {
+                val t = askOpenAiCompatible(cfg, prompt)
+                Answer(
+                    t,
+                    if (t == null) "${displayName(cfg.provider)} didn't answer — check the key, model and base URL in Settings → AI." else null
+                )
+            }
+        }
+    }
+
+    /** Prompt for a "rest of today" summary: current conditions plus the
+     *  hourly outlook from now until tonight, sunset, and tomorrow's high. */
+    fun restOfDayPrompt(data: WeatherData): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val now = java.time.Instant.now()
+        val today = now.atZone(zone).toLocalDate()
+        val nowSec = now.epochSecond
+        val cur = data.currently
+        val parts = mutableListOf<String>()
+        parts += "Now: ${cur["temperature"] ?: "?"}° (${cur["summary"] ?: cur["icon"] ?: ""}), feels like ${cur["apparentTemperature"] ?: "?"}°"
+        val remaining = data.hourly.filter { h ->
+            h.epoch >= nowSec &&
+                java.time.Instant.ofEpochSecond(h.epoch).atZone(zone).toLocalDate() == today
+        }.take(18)
+        if (remaining.isNotEmpty()) {
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("h a", java.util.Locale.getDefault())
+            parts += "Rest of today: " + remaining.joinToString("; ") { h ->
+                val t = java.time.Instant.ofEpochSecond(h.epoch).atZone(zone).format(fmt)
+                "$t ${h.temperature?.let { kotlin.math.round(it).toInt().toString() + "°" } ?: "?°"}" +
+                    (h.precipProbability?.let { p ->
+                        " 💧" + (if (p <= 1.0) (p * 100).toInt() else p.toInt()) + "%"
+                    } ?: "") +
+                    (h.summary.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+            }
+        }
+        data.daily.firstOrNull()?.let { day ->
+            if (day.sunsetEpoch > 0) {
+                val st = java.time.Instant.ofEpochSecond(day.sunsetEpoch).atZone(zone)
+                    .format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.getDefault()))
+                parts += "Sunset today: $st"
+            }
+            parts += "Today high ${day.tempHigh} low ${day.tempLow}"
+        }
+        data.daily.getOrNull(1)?.let { tom ->
+            parts += "Tomorrow high ${tom.tempHigh} low ${tom.tempLow}"
+        }
+        return "You are a helpful weather assistant. Summarize the rest of today from now through tonight " +
+            "(conditions, temperature trend, any rain and when, wind, sunset) in 2-4 short friendly sentences, " +
+            "with a brief practical tip if relevant. Forecast: ${parts.joinToString(". ")}"
     }
 
     /** Legacy Gemini-only entry point (kept for compatibility). */
