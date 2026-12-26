@@ -378,28 +378,13 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                             Box(GlanceModifier.fillMaxWidth().height(1.dp).background(subColor)) {}
                             Spacer(modifier = GlanceModifier.height(6.dp))
                             if (stripMode == "hours") {
-                                val sparkValues = data.hourly.drop(1).take(12).mapNotNull { it.temperature }
-                                val sparkBitmap = remember(sparkValues, useLightText) {
-                                    val density = context.resources.displayMetrics.density
-                                    runCatching {
-                                        renderSparklineBitmap(
-                                            values = sparkValues,
-                                            colorInt = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
-                                            widthPx = (widgetSize.width.value * density * 0.92f).toInt().coerceAtLeast(2),
-                                            heightPx = (14 * density).toInt().coerceAtLeast(2)
-                                        )
-                                    }.getOrNull()
-                                }
-                                if (!isWide && forecastHeight >= 88.dp && sparkBitmap != null && sparkValues.size >= 2) {
-                                    Image(
-                                        provider = ImageProvider(sparkBitmap),
-                                        contentDescription = null,
-                                        modifier = GlanceModifier.fillMaxWidth().height(14.dp)
-                                    )
-                                    Spacer(modifier = GlanceModifier.height(2.dp))
-                                }
+                                // No sparkline graph in the widget (removed: it
+                                // took space and duplicated the strip below);
+                                // that 16dp now goes to the hero temp instead.
+                                val stripRowHeight = (forecastHeight -
+                                    if (!isWide && forecastHeight >= 88.dp) 16.dp else 0.dp).coerceAtLeast(32.dp)
                                 Row(
-                                    GlanceModifier.fillMaxWidth().height((forecastHeight - if (!isWide && forecastHeight >= 88.dp && sparkBitmap != null && sparkValues.size >= 2) 16.dp else 0.dp).coerceAtLeast(32.dp))
+                                    GlanceModifier.fillMaxWidth().height(stripRowHeight)
                                         .clickable(
                                             androidx.glance.appwidget.action.actionStartActivity(
                                                 Intent(context, MainActivity::class.java).apply {
@@ -663,7 +648,7 @@ private suspend fun GlanceAppWidget.loadForecastWidgetData(context: Context, id:
 }
 
 /** Hourly forecast widget: next-hours columns (time, icon, temp, precip)
- *  under a 12-hour temperature sparkline. Column count adapts to width. */
+ *  Column count adapts to width. */
 class WalkerWeatherHourlyWidget : GlanceAppWidget() {
     override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
 
@@ -732,26 +717,6 @@ class WalkerWeatherHourlyWidget : GlanceAppWidget() {
                         } else {
                             val widgetSize = LocalSize.current
                             val cols = (widgetSize.width.value / 68f).toInt().coerceIn(3, 12)
-                            val sparkValues = data.hourly.drop(1).take(12).mapNotNull { it.temperature }
-                            val sparkBitmap = remember(sparkValues, useLightText) {
-                                val density = context.resources.displayMetrics.density
-                                runCatching {
-                                    renderSparklineBitmap(
-                                        values = sparkValues,
-                                        colorInt = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
-                                        widthPx = (widgetSize.width.value * density * 0.94f).toInt().coerceAtLeast(2),
-                                        heightPx = (16 * density).toInt().coerceAtLeast(2)
-                                    )
-                                }.getOrNull()
-                            }
-                            if (sparkBitmap != null && sparkValues.size >= 2) {
-                                Image(
-                                    provider = ImageProvider(sparkBitmap),
-                                    contentDescription = null,
-                                    modifier = GlanceModifier.fillMaxWidth().height(16.dp)
-                                )
-                                Spacer(modifier = GlanceModifier.height(6.dp))
-                            }
                             Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                 data.hourly.drop(1).take(cols).forEach { hour ->
                                     val (hEmoji, _) = conditionDisplay(hour.icon)
@@ -1235,7 +1200,7 @@ class WalkerWeatherNowcastWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 /** Air-quality widget (Sameera-Overcast-style): current US AQI with
- *  category, PM2.5 and a 12-hour trend sparkline. */
+ *  category and PM2.5. */
 class WalkerWeatherAqiWidget : GlanceAppWidget() {
     override val sizeMode = androidx.glance.appwidget.SizeMode.Exact
 
@@ -1306,29 +1271,7 @@ class WalkerWeatherAqiWidget : GlanceAppWidget() {
                                     }
                                 }
                             }
-                            val sparkValues = aqi.hourly.map { it.second }
-                            if (sparkValues.size >= 2) {
-                                Spacer(modifier = GlanceModifier.height(6.dp))
-                                val widgetSize = LocalSize.current
-                                val density = context.resources.displayMetrics.density
-                                val spark = remember(sparkValues, useLightText) {
-                                    runCatching {
-                                        renderSparklineBitmap(
-                                            values = sparkValues,
-                                            colorInt = if (useLightText) 0xFFFFFFFF.toInt() else 0xFF1A1C1E.toInt(),
-                                            widthPx = (widgetSize.width.value * density * 0.94f).toInt().coerceAtLeast(2),
-                                            heightPx = (16 * density).toInt().coerceAtLeast(2)
-                                        )
-                                    }.getOrNull()
-                                }
-                                if (spark != null) {
-                                    Image(
-                                        provider = ImageProvider(spark),
-                                        contentDescription = null,
-                                        modifier = GlanceModifier.fillMaxWidth().height(16.dp)
-                                    )
-                                }
-                            }
+
                         }
                     }
                 }
@@ -1462,32 +1405,6 @@ private fun renderTallTemperature(
         canvas.drawText("°", degreeLeft - degBounds.left, (pad - degBounds.top).toFloat(), paint(size * 0.42f, color))
     }
     return bitmap
-}
-
-/** Thin temperature trend line for the widget hourly strip (next 12 hours). */
-private fun renderSparklineBitmap(values: List<Double>, colorInt: Int, widthPx: Int, heightPx: Int): Bitmap {
-    val width = widthPx.coerceAtLeast(2)
-    val height = heightPx.coerceAtLeast(2)
-    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    if (values.size < 2) return bmp
-    val canvas = Canvas(bmp)
-    val minV = values.min()
-    val range = (values.max() - minV).coerceAtLeast(0.5)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = colorInt
-        style = Paint.Style.STROKE
-        strokeWidth = height * 0.12f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    val path = android.graphics.Path()
-    values.forEachIndexed { index, value ->
-        val x = index * (width - 1).toFloat() / (values.size - 1)
-        val y = height - ((value - minV) / range * height).toFloat()
-        if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    canvas.drawPath(path, paint)
-    return bmp
 }
 
 private fun skyGradientBitmap(): Bitmap {
