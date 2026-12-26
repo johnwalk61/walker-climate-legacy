@@ -144,7 +144,10 @@ object OnDeviceAi {
                 try {
                     val request = generateContentRequest(TextPart(prompt)) {
                         temperature = 0.6f
-                        maxOutputTokens = 260
+                        // ML Kit GenAI caps maxOutputTokens at 256 — asking
+                        // for 260 threw IllegalArgumentException on every
+                        // single on-device generation (the original bug).
+                        maxOutputTokens = 256
                     }
                     val response = withTimeoutOrNull(120_000L) { client.generateContent(request) }
                         ?: return@withContext Result(
