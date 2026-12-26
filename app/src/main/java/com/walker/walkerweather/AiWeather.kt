@@ -56,11 +56,23 @@ object AiWeather {
 
     /** Like [ask] but surfaces a user-facing reason when the provider fails
      *  (model unavailable/downloading, bad key/model, timeout…). */
+    /** Rounds every decimal number in generated text to a whole number
+     *  (temperatures, wind, percentages), leaving times (4:45) untouched.
+     *  Nano happily invents decimals like 4.6°C / -2.15°C from integer
+     *  inputs; the prompts also ask for integers, this is the safety net. */
+    private fun roundDecimals(text: String): String =
+        Regex("""(?<![\d.:])-?\d+\.\d+""").replace(text) { m ->
+            m.value.toDoubleOrNull()?.let { kotlin.math.round(it).toInt().toString() } ?: m.value
+        }
+
+    private fun roundInt(v: Double?): String =
+        v?.let { kotlin.math.round(it).toInt().toString() } ?: "?"
+
     suspend fun askDetailed(cfg: Config, prompt: String): Answer {
         if (!isUsable(cfg)) {
             return Answer(null, "No AI provider is configured. Pick one in Settings → AI.")
         }
-        return when (cfg.provider) {
+        val answer = when (cfg.provider) {
             "ondevice" -> OnDeviceAi.generateDetailed(prompt).let { Answer(it.text, it.error) }
             "gemini" -> {
                 val t = askGemini(cfg, prompt)
@@ -74,6 +86,7 @@ object AiWeather {
                 )
             }
         }
+        return Answer(answer.text?.let { roundDecimals(it) }, answer.error)
     }
 
     /** Prompt for a "rest of today" summary: current conditions plus the
@@ -85,7 +98,7 @@ object AiWeather {
         val nowSec = now.epochSecond
         val cur = data.currently
         val parts = mutableListOf<String>()
-        parts += "Now: ${cur["temperature"] ?: "?"}° (${cur["summary"] ?: cur["icon"] ?: ""}), feels like ${cur["apparentTemperature"] ?: "?"}°"
+        parts += "Now: ${roundInt(cur["temperature"]?.toDoubleOrNull())}° (${cur["summary"] ?: cur["icon"] ?: ""}), feels like ${roundInt(cur["apparentTemperature"]?.toDoubleOrNull())}°"
         val remaining = data.hourly.filter { h ->
             h.epoch >= nowSec &&
                 java.time.Instant.ofEpochSecond(h.epoch).atZone(zone).toLocalDate() == today
@@ -107,14 +120,16 @@ object AiWeather {
                     .format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.getDefault()))
                 parts += "Sunset today: $st"
             }
-            parts += "Today high ${day.tempHigh} low ${day.tempLow}"
+            parts += "Today high ${roundInt(day.tempHigh)} low ${roundInt(day.tempLow)}"
         }
         data.daily.getOrNull(1)?.let { tom ->
-            parts += "Tomorrow high ${tom.tempHigh} low ${tom.tempLow}"
+            parts += "Tomorrow high ${roundInt(tom.tempHigh)} low ${roundInt(tom.tempLow)}"
         }
         return "You are a helpful weather assistant. Summarize the rest of today from now through tonight " +
             "(conditions, temperature trend, any rain and when, wind, sunset) in 2-4 short friendly sentences, " +
-            "with a brief practical tip if relevant. Forecast: ${parts.joinToString(". ")}"
+            "with a brief practical tip if relevant. Use whole numbers only for every temperature, wind speed " +
+            "and percentage (no decimals), and do not convert units — use the numbers exactly as given. " +
+            "Forecast: ${parts.joinToString(". ")}"
     }
 
     /** Legacy Gemini-only entry point (kept for compatibility). */
@@ -191,13 +206,15 @@ object AiWeather {
     fun contextSummary(data: WeatherData): String {
         val cur = data.currently
         val parts = mutableListOf<String>()
-        cur["temperature"]?.let { parts += "Now $it degrees, ${cur["summary"] ?: cur["icon"] ?: "clear-ish"}" }
-        cur["apparentTemperature"]?.let { parts += "feels like $it" }
+        cur["temperature"]?.toDoubleOrNull()?.let {
+            parts += "Now ${roundInt(it)} degrees, ${cur["summary"] ?: cur["icon"] ?: "clear-ish"}"
+        }
+        cur["apparentTemperature"]?.toDoubleOrNull()?.let { parts += "feels like ${roundInt(it)}" }
         cur["humidity"]?.toDoubleOrNull()?.let { parts += "humidity ${(it * 100).toInt()}%" }
-        cur["windSpeed"]?.let { parts += "wind $it" }
-        cur["uvIndex"]?.let { parts += "UV $it" }
+        cur["windSpeed"]?.toDoubleOrNull()?.let { parts += "wind ${roundInt(it)}" }
+        cur["uvIndex"]?.toDoubleOrNull()?.let { parts += "UV ${roundInt(it)}" }
         data.daily.firstOrNull()?.let { day ->
-            parts += "Today high ${day.tempHigh} low ${day.tempLow}"
+            parts += "Today high ${roundInt(day.tempHigh)} low ${roundInt(day.tempLow)}"
         }
         data.hourly.drop(1).take(12).firstOrNull { (it.precipProbability ?: 0.0) >= 0.5 }?.let { entry ->
             val label = java.time.format.DateTimeFormatter.ofPattern("h a", java.util.Locale.getDefault())

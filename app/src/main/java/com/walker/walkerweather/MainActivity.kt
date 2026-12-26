@@ -3100,7 +3100,8 @@ private fun AiAdviceCard(data: WeatherData, config: AiWeather.Config, tempUnit: 
         val ans = AiWeather.askDetailed(
             config,
             "You are a weather assistant. In 2-3 short friendly sentences, give practical " +
-                "advice for today (clothing, timing, rain, UV, wind). Weather: " +
+                "advice for today (clothing, timing, rain, UV, wind). Use whole numbers only " +
+                "(no decimals) and do not convert units. Weather: " +
                 AiWeather.contextSummary(data)
         )
         if (ans.text != null) {
