@@ -2651,7 +2651,7 @@ private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier, hot:
     val effect = when (icon) {
         "rain", "drizzle", "thunderstorm", "hail" -> "rain"
         "snow", "sleet" -> "snow"
-        "clear-day" -> "sun"
+        "clear-day", "partly-cloudy-day" -> "sun"
         "clear-night" -> "stars"
         else -> "none"
     }
@@ -2712,15 +2712,67 @@ private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier, hot:
         val h = size.height
         when (effect) {
             "sun" -> {
+                // Animated sun: pulsing glow + disc, swaying rays, and light
+                // motes drifting up through the sunshine. Previously this was
+                // a single static radial glow, which read as "no animation"
+                // next to the falling snow/rain. Partly cloudy gets a softer
+                // version of the same effect.
+                val soft = icon == "partly-cloudy-day"
+                val sunCenter = Offset(w * 0.85f, h * 0.15f)
+                val pulse = kotlin.math.sin(progress * 2f * Math.PI.toFloat())
+                val glowRadius = w * 0.55f * (1f + 0.07f * pulse)
+                val glowAlpha = ((if (soft) 0.22f else 0.38f) +
+                    (if (soft) 0.04f else 0.08f) * pulse).coerceIn(0f, 0.6f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFFFC94D).copy(alpha = 0.35f), Color.Transparent),
-                        center = Offset(w * 0.85f, h * 0.15f),
-                        radius = w * 0.55f
+                        colors = listOf(Color(0xFFFFC94D).copy(alpha = glowAlpha), Color.Transparent),
+                        center = sunCenter,
+                        radius = glowRadius
                     ),
-                    radius = w * 0.55f,
-                    center = Offset(w * 0.85f, h * 0.15f)
+                    radius = glowRadius,
+                    center = sunCenter
                 )
+                val discR = w * 0.055f * (1f + 0.05f * pulse)
+                drawCircle(
+                    Color(0xFFFFE9A8).copy(alpha = if (soft) 0.75f else 0.95f),
+                    radius = discR,
+                    center = sunCenter
+                )
+                val rayCount = if (soft) 8 else 12
+                val sway = pulse * 0.18f
+                for (i in 0 until rayCount) {
+                    val ang = (i.toFloat() / rayCount) * 2f * Math.PI.toFloat() + sway
+                    val long = i % 2 == 0
+                    val lenPulse = 1f + 0.18f * kotlin.math.sin(progress * 2f * Math.PI.toFloat() + i * 1.3f)
+                    val r1 = discR * 1.5f
+                    val r2 = (if (long) w * 0.16f else w * 0.11f) * lenPulse * (if (soft) 0.7f else 1f)
+                    val rayAlpha = ((if (soft) 0.28f else 0.5f) *
+                        (0.7f + 0.3f * kotlin.math.sin(progress * 2f * Math.PI.toFloat() + i * 1.3f)))
+                        .coerceIn(0f, 0.8f)
+                    drawLine(
+                        Color(0xFFFFD54F).copy(alpha = rayAlpha),
+                        Offset(sunCenter.x + kotlin.math.cos(ang) * r1, sunCenter.y + kotlin.math.sin(ang) * r1),
+                        Offset(sunCenter.x + kotlin.math.cos(ang) * r2, sunCenter.y + kotlin.math.sin(ang) * r2),
+                        strokeWidth = 3f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                val moteCount = if (soft) 18 else 30
+                for (i in 0 until moteCount) {
+                    val seedX = ((i * 173) % 1000) / 1000f
+                    val seedY = ((i * 101) % 1000) / 1000f
+                    val yFrac = ((seedY - progress * 0.25f) % 1f + 1f) % 1f
+                    val x = (seedX * w + kotlin.math.sin(progress * 2f * Math.PI.toFloat() + i) * 6f)
+                        .coerceIn(0f, w)
+                    val twinkle = 0.35f + 0.65f * kotlin.math.abs(
+                        kotlin.math.sin(progress * 2f * Math.PI.toFloat() + i * 2.1f)
+                    )
+                    drawCircle(
+                        Color(0xFFFFF3C4).copy(alpha = (if (soft) 0.35f else 0.55f) * twinkle),
+                        radius = 1.8f + (i % 3),
+                        center = Offset(x, yFrac * h)
+                    )
+                }
                 if (hot) {
                     // Heat haze: shimmering wavy lines rising in the lower frame.
                     val wavePaint = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
