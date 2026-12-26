@@ -433,6 +433,21 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                     }
                                 }
                             } else {
+                                // Daily strip: include today while its daytime
+                                // is still ahead; once the sun has set (today's
+                                // sunset, or 20:00 fallback), the first column
+                                // switches to tomorrow. Also self-corrects for
+                                // a stale cache whose first day is yesterday.
+                                val firstDayIndex = data.daily.firstOrNull()?.let { first ->
+                                    val cutoff = if (first.sunsetEpoch > 0) {
+                                        first.sunsetEpoch
+                                    } else {
+                                        val d = java.time.Instant.ofEpochSecond(first.epoch)
+                                            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                                        d.atTime(20, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
+                                    }
+                                    if (nowEpoch >= cutoff) 1 else 0
+                                } ?: 0
                                 Row(
                                     GlanceModifier.fillMaxWidth().height(forecastHeight)
                                         .clickable(
@@ -445,7 +460,7 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                                         ),
                                     verticalAlignment = Alignment.Bottom
                                 ) {
-                                    data.daily.drop(1).take((widgetSize.width.value / 76f).toInt().coerceIn(2, 10)).forEach { day ->
+                                    data.daily.drop(firstDayIndex).take((widgetSize.width.value / 76f).toInt().coerceIn(2, 10)).forEach { day ->
                                         val (dEmoji, _) = conditionDisplay(day.icon)
                                         Column(
                                             modifier = GlanceModifier.defaultWeight(),
