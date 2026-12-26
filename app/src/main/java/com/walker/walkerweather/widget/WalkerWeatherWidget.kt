@@ -199,11 +199,15 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                         // condition line overflowed the hero row and was
                         // clipped in half at the widget's bottom edge.
                         val showStrip = stripMode != "off" && widgetSize.height >= 120.dp
-                        val desiredStripHeight = (widgetSize.height * 0.48f).coerceIn(76.dp, 92.dp)
-                        val maxStripHeight = (widgetSize.height - 85.dp).coerceAtLeast(32.dp)
+                        // Strip content (icon+temp+precip+time) needs ~55-68dp;
+                        // allocating more just left an empty band above the
+                        // bottom-aligned columns. Cap it tighter and let the
+                        // hero temp have the freed height.
+                        val desiredStripHeight = (widgetSize.height * 0.42f).coerceIn(64.dp, 76.dp)
+                        val maxStripHeight = (widgetSize.height - 81.dp).coerceAtLeast(32.dp)
                         val forecastHeight = if (showStrip) desiredStripHeight.coerceAtMost(maxStripHeight) else 0.dp
-                        // Actual strip chrome: 6dp spacer + 1dp divider + 6dp spacer.
-                        val stripOverhead = if (showStrip) 13.dp else 0.dp
+                        // Actual strip chrome: 4dp spacer + 1dp divider + 4dp spacer.
+                        val stripOverhead = if (showStrip) 9.dp else 0.dp
                         // Wide mode puts the second line inside the hero row,
                         // so it needs almost no reserve below it.
                         val labelsReserve = if (isWide) 8.dp else 40.dp
@@ -374,15 +378,11 @@ class WalkerWeatherWidget : GlanceAppWidget() {
                             )
                         }
                         if (showStrip) {
-                            Spacer(modifier = GlanceModifier.height(6.dp))
+                            Spacer(modifier = GlanceModifier.height(4.dp))
                             Box(GlanceModifier.fillMaxWidth().height(1.dp).background(subColor)) {}
-                            Spacer(modifier = GlanceModifier.height(6.dp))
+                            Spacer(modifier = GlanceModifier.height(4.dp))
                             if (stripMode == "hours") {
-                                // No sparkline graph in the widget (removed: it
-                                // took space and duplicated the strip below);
-                                // that 16dp now goes to the hero temp instead.
-                                val stripRowHeight = (forecastHeight -
-                                    if (!isWide && forecastHeight >= 88.dp) 16.dp else 0.dp).coerceAtLeast(32.dp)
+                                val stripRowHeight = forecastHeight.coerceAtLeast(32.dp)
                                 Row(
                                     GlanceModifier.fillMaxWidth().height(stripRowHeight)
                                         .clickable(
